@@ -204,7 +204,10 @@ export const enUS = {
     tokenHint:
       'Stored solely in browser localStorage and sent directly to api.github.com. Public read-only access boosts search rate limits from 10 to 30 req/min.',
     tokenPlaceholder: 'github_pat_... or ghp_...',
-    tokenCreateLink: 'Create Fine-grained Token on GitHub',
+    tokenCreateLink: 'Create New Token',
+    tokenManageLink: 'Manage Existing Tokens',
+    tokenRegenerateNote:
+      'GitHub only shows a token once upon creation. If you forget it, open "Manage Existing Tokens" and click Regenerate — all existing permissions are preserved.',
     tokenGuideTitle: '3 quick steps to get a read-only token',
     tokenGuideStep1: 'Click the link above to open GitHub (name & description pre-filled);',
     tokenGuideStep2: 'Keep default Public repositories read-only access (optional: set Account permissions → Gists to Read and write for cross-device cloud sync) and click Generate;',

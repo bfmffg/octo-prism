@@ -204,7 +204,10 @@ export const zhCN = {
     tokenHint:
       '仅存储在当前浏览器的 localStorage 中，直接发往 api.github.com。无需勾选任何写权限，公开仓库只读即可将搜索限流从 10 次/分钟提升至 30 次/分钟。',
     tokenPlaceholder: 'github_pat_... 或 ghp_...',
-    tokenCreateLink: '前往 GitHub 生成 Fine-grained Token',
+    tokenCreateLink: '新建令牌',
+    tokenManageLink: '管理已有令牌',
+    tokenRegenerateNote:
+      'GitHub 仅在创建时显示一次明文令牌，无法二次查看；若遗忘可前往「管理已有令牌」点击重新生成（原权限会自动保留）。',
     tokenGuideTitle: '3 步快速获取只读 Token',
     tokenGuideStep1: '点击上方链接打开 GitHub（已预填名称与说明）；',
     tokenGuideStep2: '保持默认 Public repositories 只读权限，无需勾选写权限（如需开启跨设备云同步，请在 Account permissions 中将 Gists 设为 Read and write），拉到底部点击生成；',

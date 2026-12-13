@@ -297,21 +297,33 @@ export function SettingsModal() {
         <div className="space-y-5 pt-1">
           {/* GitHub Token / Connected Account Section */}
           <div className="space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <label className="flex items-center gap-1.5 text-xs font-medium text-foreground">
                 <KeyRound className="size-3.5 text-muted-foreground" />
                 {t('settings.tokenLabel')}
               </label>
               {!isConnectedProfile && (
-                <a
-                  href={GITHUB_TOKEN_CREATE_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground hover:underline underline-offset-4"
-                >
-                  {t('settings.tokenCreateLink')}
-                  <ExternalLink className="size-2.5" />
-                </a>
+                <div className="flex items-center gap-2.5 text-[11px]">
+                  <a
+                    href={GITHUB_TOKEN_CREATE_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground hover:underline underline-offset-4"
+                  >
+                    {t('settings.tokenCreateLink')}
+                    <ExternalLink className="size-2.5" />
+                  </a>
+                  <span className="text-border">·</span>
+                  <a
+                    href={GITHUB_TOKEN_MANAGE_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground hover:underline underline-offset-4"
+                  >
+                    {t('settings.tokenManageLink')}
+                    <ExternalLink className="size-2.5" />
+                  </a>
+                </div>
               )}
             </div>
 
@@ -421,11 +433,16 @@ export function SettingsModal() {
                     )}
                   </button>
                   {guideOpen && (
-                    <ol className="mt-1.5 space-y-1 text-[11px] leading-relaxed text-muted-foreground">
-                      <li>1. {t('settings.tokenGuideStep1')}</li>
-                      <li>2. {t('settings.tokenGuideStep2')}</li>
-                      <li>3. {t('settings.tokenGuideStep3')}</li>
-                    </ol>
+                    <div className="mt-1.5 space-y-1.5 text-[11px] leading-relaxed text-muted-foreground">
+                      <ol className="space-y-1">
+                        <li>1. {t('settings.tokenGuideStep1')}</li>
+                        <li>2. {t('settings.tokenGuideStep2')}</li>
+                        <li>3. {t('settings.tokenGuideStep3')}</li>
+                      </ol>
+                      <p className="border-t border-border/50 pt-1.5 text-[10.5px] text-muted-foreground/85">
+                        {t('settings.tokenRegenerateNote')}
+                      </p>
+                    </div>
                   )}
                 </div>
               </form>
