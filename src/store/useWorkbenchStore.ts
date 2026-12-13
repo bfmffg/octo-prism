@@ -5,7 +5,11 @@ import type {
   RateLimitInfo,
   SearchDimension,
 } from '@/lib/github-api';
-import { getDefaultPreset, type PresetScenario } from '@/features/presets/presets';
+import {
+  getDefaultPreset,
+  PRESET_SCENARIOS,
+  type PresetScenario,
+} from '@/features/presets/presets';
 
 export type AppTheme = 'dark' | 'light';
 export type AppLanguage = 'zh-CN' | 'en-US';
@@ -43,6 +47,13 @@ export interface BookmarkedItem {
   savedAt: number;
 }
 
+export interface PresetOverride {
+  title?: string;
+  query?: string;
+  tab?: SearchDimension;
+  sort?: string;
+}
+
 export interface OctoPrismBackupPayload {
   version: 1;
   exportedAt: string;
@@ -50,6 +61,8 @@ export interface OctoPrismBackupPayload {
   savedCommands: SavedCommand[];
   bookmarkFolders: CollectionFolder[];
   bookmarks: BookmarkedItem[];
+  hiddenPresetIds?: string[];
+  presetOverrides?: Record<string, PresetOverride>;
 }
 
 export interface ImportResultSummary {
@@ -69,6 +82,8 @@ interface WorkbenchState {
   savedCommands: SavedCommand[];
   bookmarkFolders: CollectionFolder[];
   bookmarks: BookmarkedItem[];
+  hiddenPresetIds: string[];
+  presetOverrides: Record<string, PresetOverride>;
 
   // Active workbench session state
   activeView: WorkbenchView;
@@ -100,6 +115,9 @@ interface WorkbenchState {
   setSort: (sort: string, order?: 'desc' | 'asc') => void;
   setPage: (page: number) => void;
   applyPreset: (preset: PresetScenario) => void;
+  updateDefaultPreset: (id: string, patch: PresetOverride) => void;
+  hideDefaultPreset: (id: string) => void;
+  resetDefaultPresets: () => void;
   setRateLimit: (info: RateLimitInfo) => void;
   setSettingsOpen: (open: boolean) => void;
   setCommandPaletteOpen: (open: boolean) => void;
@@ -270,6 +288,32 @@ export function validateBackupPayload(raw: unknown): OctoPrismBackupPayload | nu
     savedAt: typeof b.savedAt === 'number' ? b.savedAt : Date.now(),
   }));
 
+  const hiddenPresetIds: string[] = Array.isArray(obj.hiddenPresetIds)
+    ? Array.from(
+        new Set(
+          obj.hiddenPresetIds.filter((id): id is string => typeof id === 'string'),
+        ),
+      )
+    : [];
+
+  const presetOverrides: Record<string, PresetOverride> = {};
+  if (obj.presetOverrides && typeof obj.presetOverrides === 'object' && !Array.isArray(obj.presetOverrides)) {
+    for (const [key, val] of Object.entries(obj.presetOverrides as Record<string, unknown>)) {
+      if (!val || typeof val !== 'object') continue;
+      const rec = val as Record<string, unknown>;
+      const clean: PresetOverride = {};
+      if (typeof rec.title === 'string' && rec.title.trim()) clean.title = rec.title.trim();
+      if (typeof rec.query === 'string' && rec.query.trim()) clean.query = rec.query.trim();
+      if (typeof rec.tab === 'string' && (VALID_DIMENSIONS as readonly string[]).includes(rec.tab)) {
+        clean.tab = rec.tab as SearchDimension;
+      }
+      if (typeof rec.sort === 'string' && rec.sort.trim()) clean.sort = rec.sort.trim();
+      if (Object.keys(clean).length > 0) {
+        presetOverrides[key] = clean;
+      }
+    }
+  }
+
   return {
     version: 1,
     exportedAt: typeof obj.exportedAt === 'string' ? obj.exportedAt : new Date().toISOString(),
@@ -277,6 +321,8 @@ export function validateBackupPayload(raw: unknown): OctoPrismBackupPayload | nu
     savedCommands,
     bookmarkFolders,
     bookmarks,
+    hiddenPresetIds,
+    presetOverrides,
   };
 }
 
@@ -292,6 +338,8 @@ export const useWorkbenchStore = create<WorkbenchState>()(
       savedCommands: [],
       bookmarkFolders: [],
       bookmarks: [],
+      hiddenPresetIds: [],
+      presetOverrides: {},
 
       activeView: 'search',
       activePresetId: DEFAULT_PRESET.id,
@@ -363,17 +411,94 @@ export const useWorkbenchStore = create<WorkbenchState>()(
       setPage: (page) => set({ page }),
 
       applyPreset: (preset) => {
-        const generated = preset.buildQuery();
+        const override = get().presetOverrides[preset.id];
+        const generated = override?.query?.trim() || preset.buildQuery();
         set({
           activeView: 'search',
           activePresetId: preset.id,
-          dimension: preset.dimension,
+          dimension: override?.tab ? normalizeDimension(override.tab) : preset.dimension,
           query: generated,
           executedQuery: generated,
-          sort: preset.sort,
+          sort: override?.sort || preset.sort,
           order: preset.order,
           page: 1,
         });
+      },
+
+      updateDefaultPreset: (id, patch) => {
+        const state = get();
+        const prev = state.presetOverrides[id] ?? {};
+        const merged: PresetOverride = {
+          ...prev,
+          ...(patch.title !== undefined ? { title: patch.title.trim() || undefined } : {}),
+          ...(patch.query !== undefined ? { query: patch.query.trim() || undefined } : {}),
+          ...(patch.tab !== undefined ? { tab: patch.tab } : {}),
+          ...(patch.sort !== undefined ? { sort: patch.sort } : {}),
+        };
+        const nextOverrides = { ...state.presetOverrides };
+        if (!merged.title && !merged.query && !merged.tab && !merged.sort) {
+          delete nextOverrides[id];
+        } else {
+          nextOverrides[id] = merged;
+        }
+
+        set({ presetOverrides: nextOverrides });
+
+        if (state.activePresetId === id) {
+          const base = PRESET_SCENARIOS.find((p) => p.id === id);
+          if (base) {
+            const nextQuery = merged.query || base.buildQuery();
+            set({
+              activeView: 'search',
+              dimension: merged.tab ? normalizeDimension(merged.tab) : base.dimension,
+              query: nextQuery,
+              executedQuery: nextQuery,
+              sort: merged.sort || base.sort,
+              order: base.order,
+              page: 1,
+            });
+          }
+        }
+      },
+
+      hideDefaultPreset: (id) => {
+        const state = get();
+        const nextHidden = state.hiddenPresetIds.includes(id)
+          ? state.hiddenPresetIds
+          : [...state.hiddenPresetIds, id];
+
+        set({ hiddenPresetIds: nextHidden });
+
+        if (state.activePresetId === id) {
+          const nextVisible = PRESET_SCENARIOS.find((p) => !nextHidden.includes(p.id));
+          if (nextVisible) {
+            get().applyPreset(nextVisible);
+          } else {
+            set({ activePresetId: null });
+          }
+        }
+      },
+
+      resetDefaultPresets: () => {
+        const state = get();
+        set({
+          hiddenPresetIds: [],
+          presetOverrides: {},
+        });
+        if (state.activePresetId) {
+          const base = PRESET_SCENARIOS.find((p) => p.id === state.activePresetId);
+          if (base) {
+            const generated = base.buildQuery();
+            set({
+              dimension: base.dimension,
+              query: generated,
+              executedQuery: generated,
+              sort: base.sort,
+              order: base.order,
+              page: 1,
+            });
+          }
+        }
       },
 
       setRateLimit: (rateLimit) => set({ rateLimit }),
@@ -562,7 +687,14 @@ export const useWorkbenchStore = create<WorkbenchState>()(
         })),
 
       exportBackupData: () => {
-        const { commandFolders, savedCommands, bookmarkFolders, bookmarks } = get();
+        const {
+          commandFolders,
+          savedCommands,
+          bookmarkFolders,
+          bookmarks,
+          hiddenPresetIds,
+          presetOverrides,
+        } = get();
         return {
           version: 1,
           exportedAt: new Date().toISOString(),
@@ -570,6 +702,8 @@ export const useWorkbenchStore = create<WorkbenchState>()(
           savedCommands,
           bookmarkFolders,
           bookmarks,
+          hiddenPresetIds,
+          presetOverrides,
         };
       },
 
@@ -589,11 +723,23 @@ export const useWorkbenchStore = create<WorkbenchState>()(
         const newCommands = payload.savedCommands.filter((c) => !existingCmdIds.has(c.id));
         const newBookmarks = payload.bookmarks.filter((b) => !existingBmIds.has(b.id));
 
+        const mergedHiddenPresets =
+          payload.hiddenPresetIds !== undefined
+            ? Array.from(new Set([...state.hiddenPresetIds, ...payload.hiddenPresetIds]))
+            : state.hiddenPresetIds;
+
+        const mergedPresetOverrides =
+          payload.presetOverrides !== undefined
+            ? { ...state.presetOverrides, ...payload.presetOverrides }
+            : state.presetOverrides;
+
         set({
           commandFolders: [...state.commandFolders, ...newCmdFolders],
           bookmarkFolders: [...state.bookmarkFolders, ...newBmFolders],
           savedCommands: [...newCommands, ...state.savedCommands],
           bookmarks: [...newBookmarks, ...state.bookmarks],
+          hiddenPresetIds: mergedHiddenPresets,
+          presetOverrides: mergedPresetOverrides,
         });
 
         return {
@@ -615,6 +761,8 @@ export const useWorkbenchStore = create<WorkbenchState>()(
         savedCommands: state.savedCommands,
         bookmarkFolders: state.bookmarkFolders,
         bookmarks: state.bookmarks,
+        hiddenPresetIds: state.hiddenPresetIds,
+        presetOverrides: state.presetOverrides,
       }),
       merge: (persistedState, currentState) => {
         const persisted = (persistedState ?? {}) as Partial<WorkbenchState> & {

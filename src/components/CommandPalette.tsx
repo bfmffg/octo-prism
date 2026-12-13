@@ -18,11 +18,17 @@ export function CommandPalette() {
   const open = useWorkbenchStore((s) => s.commandPaletteOpen);
   const setOpen = useWorkbenchStore((s) => s.setCommandPaletteOpen);
   const applyPreset = useWorkbenchStore((s) => s.applyPreset);
+  const hiddenPresetIds = useWorkbenchStore((s) => s.hiddenPresetIds);
+  const presetOverrides = useWorkbenchStore((s) => s.presetOverrides);
   const savedCommands = useWorkbenchStore((s) => s.savedCommands);
   const loadSavedCommand = useWorkbenchStore((s) => s.loadSavedCommand);
   const toggleTheme = useWorkbenchStore((s) => s.toggleTheme);
   const toggleLanguage = useWorkbenchStore((s) => s.toggleLanguage);
   const setSettingsOpen = useWorkbenchStore((s) => s.setSettingsOpen);
+
+  const visiblePresets = PRESET_SCENARIOS.filter(
+    (p) => !hiddenPresetIds.includes(p.id),
+  );
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -56,30 +62,37 @@ export function CommandPalette() {
               {t('cmdk.empty')}
             </Command.Empty>
 
-            <Command.Group
-              heading={t('cmdk.groupPresets')}
-              className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
-            >
-              {PRESET_SCENARIOS.map((preset) => (
-                <Command.Item
-                  key={preset.id}
-                  value={`${t(preset.titleKey)} ${t(preset.descKey)}`}
-                  onSelect={() => {
-                    applyPreset(preset);
-                    setOpen(false);
-                  }}
-                  className="flex cursor-pointer items-center justify-between rounded-lg px-2.5 py-2 text-xs text-foreground aria-selected:bg-muted"
-                >
-                  <span className="flex items-center gap-2">
-                    <Flame className="size-3.5 text-muted-foreground" />
-                    <span className="font-medium">{t(preset.titleKey)}</span>
-                  </span>
-                  <span className="truncate pl-4 text-[11px] text-muted-foreground">
-                    {t(preset.descKey)}
-                  </span>
-                </Command.Item>
-              ))}
-            </Command.Group>
+            {visiblePresets.length > 0 && (
+              <Command.Group
+                heading={t('cmdk.groupPresets')}
+                className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
+              >
+                {visiblePresets.map((preset) => {
+                  const override = presetOverrides[preset.id];
+                  const title = override?.title || t(preset.titleKey);
+                  const subtitle = override?.query || t(preset.descKey);
+                  return (
+                    <Command.Item
+                      key={preset.id}
+                      value={`${title} ${subtitle}`}
+                      onSelect={() => {
+                        applyPreset(preset);
+                        setOpen(false);
+                      }}
+                      className="flex cursor-pointer items-center justify-between rounded-lg px-2.5 py-2 text-xs text-foreground aria-selected:bg-muted"
+                    >
+                      <span className="flex items-center gap-2">
+                        <Flame className="size-3.5 text-muted-foreground" />
+                        <span className="font-medium">{title}</span>
+                      </span>
+                      <span className="max-w-[220px] truncate pl-4 text-[11px] text-muted-foreground">
+                        {subtitle}
+                      </span>
+                    </Command.Item>
+                  );
+                })}
+              </Command.Group>
+            )}
 
             {savedCommands.length > 0 && (
               <Command.Group
