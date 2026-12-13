@@ -80,10 +80,11 @@ export function useGitHubSearchQuery() {
   const githubToken = useWorkbenchStore((s) => s.githubToken);
   const setRateLimit = useWorkbenchStore((s) => s.setRateLimit);
 
-  const needsTokenForCode = dimension === 'code' && !githubToken.trim();
+  const trimmedToken = githubToken.trim();
+  const needsTokenForCode = dimension === 'code' && !trimmedToken;
 
   return useQuery({
-    queryKey: ['github-search', dimension, executedQuery, sort, order, page, Boolean(githubToken)],
+    queryKey: ['github-search', dimension, executedQuery, sort, order, page, trimmedToken],
     queryFn: ({ signal }) =>
       searchGitHub({
         dimension,
@@ -92,7 +93,7 @@ export function useGitHubSearchQuery() {
         order,
         page,
         perPage: 20,
-        token: githubToken,
+        token: trimmedToken,
         signal,
         onRateLimit: setRateLimit,
       }),
@@ -117,6 +118,7 @@ export function SearchResults({
   const page = useWorkbenchStore((s) => s.page);
   const setPage = useWorkbenchStore((s) => s.setPage);
   const setSettingsOpen = useWorkbenchStore((s) => s.setSettingsOpen);
+  const setGithubToken = useWorkbenchStore((s) => s.setGithubToken);
 
   // Code search requires token
   if (dimension === 'code' && !githubToken.trim()) {
@@ -175,14 +177,51 @@ export function SearchResults({
     );
   }
 
-  // Error states (Rate limit vs generic)
+  // Error states (401 Auth, Rate limit, or generic)
   if (queryResult.isError) {
     const err = queryResult.error;
+    const isAuthError =
+      err instanceof GitHubApiError && (err.status === 401 || err.isAuthRequired);
     const isRateLimit = err instanceof GitHubApiError && err.isRateLimit;
     const resetTime =
       err instanceof GitHubApiError && err.rateLimit
         ? formatResetCountdown(err.rateLimit.reset, language)
         : null;
+
+    if (isAuthError) {
+      return (
+        <div className="flex flex-col items-center justify-center rounded-xl border border-destructive/30 bg-destructive/5 px-6 py-14 text-center">
+          <div className="mb-3 flex size-10 items-center justify-center rounded-xl border border-destructive/30 bg-destructive/10 text-destructive">
+            <KeyRound className="size-4" />
+          </div>
+          <h3 className="text-sm font-medium text-foreground">
+            {t('results.authErrorTitle')}
+          </h3>
+          <p className="mt-1.5 max-w-md text-xs leading-relaxed text-muted-foreground">
+            {t('results.authErrorDesc')}
+          </p>
+          <div className="mt-4 flex items-center gap-2">
+            <Button
+              size="sm"
+              className="h-8 rounded-lg px-3 text-xs"
+              onClick={() => setSettingsOpen(true)}
+            >
+              {t('results.authErrorSettings')}
+            </Button>
+            {githubToken.trim() && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-8 rounded-lg px-3 text-xs"
+                onClick={() => setGithubToken('')}
+              >
+                {t('results.authErrorClear')}
+              </Button>
+            )}
+          </div>
+        </div>
+      );
+    }
 
     if (isRateLimit) {
       return (

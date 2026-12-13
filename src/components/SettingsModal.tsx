@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import {
   AlertCircle,
@@ -24,6 +25,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { Separator } from '@/components/ui/separator';
 import { formatResetCountdown } from '@/lib/date';
+import { fetchSearchRateLimit, GitHubApiError } from '@/lib/github-api';
 import {
   useWorkbenchStore,
   validateBackupPayload,
@@ -31,10 +33,12 @@ import {
 
 export function SettingsModal() {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   const settingsOpen = useWorkbenchStore((s) => s.settingsOpen);
   const setSettingsOpen = useWorkbenchStore((s) => s.setSettingsOpen);
   const githubToken = useWorkbenchStore((s) => s.githubToken);
   const setGithubToken = useWorkbenchStore((s) => s.setGithubToken);
+  const setRateLimit = useWorkbenchStore((s) => s.setRateLimit);
   const theme = useWorkbenchStore((s) => s.theme);
   const setTheme = useWorkbenchStore((s) => s.setTheme);
   const language = useWorkbenchStore((s) => s.language);
@@ -45,7 +49,9 @@ export function SettingsModal() {
 
   const [tokenInput, setTokenInput] = useState(githubToken);
   const [showToken, setShowToken] = useState(false);
-  const [tokenFeedback, setTokenFeedback] = useState<'saved' | 'cleared' | null>(null);
+  const [tokenFeedback, setTokenFeedback] = useState<
+    'saved' | 'invalid' | 'cleared' | null
+  >(null);
   const [dataFeedback, setDataFeedback] = useState<{
     type: 'success' | 'error';
     message: string;
@@ -55,25 +61,43 @@ export function SettingsModal() {
 
   useEffect(() => {
     if (settingsOpen) {
-      setTokenInput(githubToken);
+      setTokenInput(useWorkbenchStore.getState().githubToken);
       setShowToken(false);
       setTokenFeedback(null);
       setDataFeedback(null);
     }
-  }, [settingsOpen, githubToken]);
+  }, [settingsOpen]);
 
-  const handleSaveToken = (e: React.FormEvent) => {
-    e.preventDefault();
-    setGithubToken(tokenInput);
-    setTokenFeedback('saved');
-    setTimeout(() => setTokenFeedback(null), 2000);
+  const refreshQuotaAfterTokenChange = async (nextToken: string) => {
+    try {
+      const info = await fetchSearchRateLimit(nextToken);
+      if (info) {
+        setRateLimit(info);
+      }
+      void queryClient.invalidateQueries({ queryKey: ['github-search'] });
+      return true;
+    } catch (err) {
+      if (err instanceof GitHubApiError && err.status === 401) {
+        return false;
+      }
+      return true;
+    }
   };
 
-  const handleClearToken = () => {
+  const handleSaveToken = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = tokenInput.trim();
+    setTokenInput(cleaned);
+    setGithubToken(cleaned);
+    const valid = await refreshQuotaAfterTokenChange(cleaned);
+    setTokenFeedback(cleaned && !valid ? 'invalid' : 'saved');
+  };
+
+  const handleClearToken = async () => {
     setTokenInput('');
     setGithubToken('');
     setTokenFeedback('cleared');
-    setTimeout(() => setTokenFeedback(null), 2000);
+    await refreshQuotaAfterTokenChange('');
   };
 
   const handleExport = () => {
@@ -200,11 +224,24 @@ export function SettingsModal() {
             </div>
 
             {tokenFeedback && (
-              <p className="flex items-center gap-1 text-xs text-emerald-500">
-                <Check className="size-3.5" />
-                {tokenFeedback === 'saved'
-                  ? t('settings.tokenSaved')
-                  : t('settings.tokenCleared')}
+              <p
+                className={cn(
+                  'flex items-center gap-1.5 text-xs',
+                  tokenFeedback === 'invalid' ? 'text-destructive' : 'text-emerald-500',
+                )}
+              >
+                {tokenFeedback === 'invalid' ? (
+                  <AlertCircle className="size-3.5 shrink-0" />
+                ) : (
+                  <Check className="size-3.5 shrink-0" />
+                )}
+                <span>
+                  {tokenFeedback === 'saved'
+                    ? t('settings.tokenSaved')
+                    : tokenFeedback === 'invalid'
+                      ? t('settings.tokenSavedInvalid')
+                      : t('settings.tokenCleared')}
+                </span>
               </p>
             )}
 

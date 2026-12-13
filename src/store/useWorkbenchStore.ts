@@ -198,22 +198,70 @@ export function validateBackupPayload(raw: unknown): OctoPrismBackupPayload | nu
         ['repo', 'issue', 'user'].includes((b as BookmarkedItem).type),
     );
 
+  if (!Array.isArray(obj.savedCommands) || !Array.isArray(obj.bookmarks)) {
+    return null;
+  }
+
   if (
     !isFolderArray(obj.commandFolders ?? []) ||
-    !isCommandArray(obj.savedCommands ?? []) ||
+    !isCommandArray(obj.savedCommands) ||
     !isFolderArray(obj.bookmarkFolders ?? []) ||
-    !isBookmarkArray(obj.bookmarks ?? [])
+    !isBookmarkArray(obj.bookmarks)
   ) {
     return null;
   }
 
+  const commandFolders: CollectionFolder[] = ((obj.commandFolders as CollectionFolder[]) ?? []).map(
+    (f) => ({
+      id: f.id,
+      name: f.name,
+      createdAt: typeof f.createdAt === 'number' ? f.createdAt : Date.now(),
+    }),
+  );
+
+  const bookmarkFolders: CollectionFolder[] = (
+    (obj.bookmarkFolders as CollectionFolder[]) ?? []
+  ).map((f) => ({
+    id: f.id,
+    name: f.name,
+    createdAt: typeof f.createdAt === 'number' ? f.createdAt : Date.now(),
+  }));
+
+  const savedCommands: SavedCommand[] = (obj.savedCommands as SavedCommand[]).map((c) => ({
+    id: c.id,
+    title: c.title,
+    dimension: c.dimension,
+    query: c.query,
+    sort: typeof c.sort === 'string' && c.sort ? c.sort : 'best-match',
+    order: c.order === 'asc' ? 'asc' : 'desc',
+    folderId: typeof c.folderId === 'string' ? c.folderId : null,
+    createdAt: typeof c.createdAt === 'number' ? c.createdAt : Date.now(),
+  }));
+
+  const bookmarks: BookmarkedItem[] = (obj.bookmarks as BookmarkedItem[]).map((b) => ({
+    id: b.id,
+    type: b.type,
+    title: b.title,
+    subtitle: typeof b.subtitle === 'string' ? b.subtitle : '',
+    url: b.url,
+    avatarUrl: typeof b.avatarUrl === 'string' ? b.avatarUrl : undefined,
+    language: typeof b.language === 'string' || b.language === null ? b.language : undefined,
+    stars: typeof b.stars === 'number' ? b.stars : undefined,
+    folderId: typeof b.folderId === 'string' ? b.folderId : null,
+    note: typeof b.note === 'string' ? b.note : '',
+    tags: Array.isArray(b.tags)
+      ? b.tags.filter((tag): tag is string => typeof tag === 'string' && tag.trim().length > 0)
+      : [],
+    savedAt: typeof b.savedAt === 'number' ? b.savedAt : Date.now(),
+  }));
+
   return {
     version: 1,
     exportedAt: typeof obj.exportedAt === 'string' ? obj.exportedAt : new Date().toISOString(),
-    commandFolders: (obj.commandFolders as CollectionFolder[]) ?? [],
-    savedCommands: (obj.savedCommands as SavedCommand[]) ?? [],
-    bookmarkFolders: (obj.bookmarkFolders as CollectionFolder[]) ?? [],
-    bookmarks: (obj.bookmarks as BookmarkedItem[]) ?? [],
+    commandFolders,
+    savedCommands,
+    bookmarkFolders,
+    bookmarks,
   };
 }
 

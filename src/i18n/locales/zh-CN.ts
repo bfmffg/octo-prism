@@ -129,6 +129,11 @@ export const zhCN = {
     rateLimitDesc:
       '未认证请求限制为 10 次/分钟。你可以在设置中填入本地只读 Personal Access Token，将额度提升至 30 次/分钟。',
     rateLimitAction: '配置 Token 提升额度',
+    authErrorTitle: 'GitHub Token 无效或已过期（401）',
+    authErrorDesc:
+      '当前本地保存的 Personal Access Token 未通过 GitHub 鉴权。请前往设置检查并更新 Token，或清除 Token 后继续使用匿名检索。',
+    authErrorSettings: '前往设置检查 Token',
+    authErrorClear: '清除 Token 并重试',
     errorTitle: '请求 GitHub API 时出错',
     retry: '重试',
     viewOnGitHub: '在 GitHub 查看',
@@ -197,6 +202,7 @@ export const zhCN = {
     tokenPlaceholder: 'ghp_xxxxxxxxxxxxxxxxxxxx 或 github_pat_...',
     tokenCreateLink: '前往 GitHub 生成 Fine-grained Token',
     tokenSaved: 'Token 已保存',
+    tokenSavedInvalid: 'Token 已保存，但 GitHub 返回 401，请检查 Token 是否正确或已过期',
     tokenCleared: '已清除 Token',
     saveToken: '保存 Token',
     clearToken: '清除',

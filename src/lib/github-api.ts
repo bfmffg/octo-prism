@@ -281,3 +281,57 @@ export function extractRepoNameFromApiUrl(repositoryUrl: string): string {
   if (idx === -1) return repositoryUrl;
   return repositoryUrl.slice(idx + marker.length);
 }
+
+/**
+ * Fetches current GitHub Search API rate limit without consuming search quota.
+ * Throws GitHubApiError(401) if the provided token is invalid or expired.
+ */
+export async function fetchSearchRateLimit(token?: string): Promise<RateLimitInfo | null> {
+  const headers: Record<string, string> = {
+    Accept: 'application/vnd.github+json',
+    'X-GitHub-Api-Version': '2022-11-28',
+  };
+
+  if (token?.trim()) {
+    headers.Authorization = `Bearer ${token.trim()}`;
+  }
+
+  const response = await fetch('https://api.github.com/rate_limit', {
+    method: 'GET',
+    headers,
+  });
+
+  if (response.status === 401) {
+    throw new GitHubApiError('Bad credentials', {
+      status: 401,
+      isAuthRequired: true,
+    });
+  }
+
+  if (!response.ok) {
+    return null;
+  }
+
+  const body = (await response.json()) as {
+    resources?: {
+      search?: { limit?: number; remaining?: number; reset?: number };
+    };
+  };
+
+  const search = body?.resources?.search;
+  if (
+    !search ||
+    typeof search.limit !== 'number' ||
+    typeof search.remaining !== 'number' ||
+    typeof search.reset !== 'number'
+  ) {
+    return null;
+  }
+
+  return {
+    limit: search.limit,
+    remaining: search.remaining,
+    reset: search.reset,
+    updatedAt: Date.now(),
+  };
+}

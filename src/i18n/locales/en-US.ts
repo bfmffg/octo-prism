@@ -129,6 +129,11 @@ export const enUS = {
     rateLimitDesc:
       'Unauthenticated search is limited to 10 requests/min. Add a read-only local Personal Access Token in Settings to raise it to 30 requests/min.',
     rateLimitAction: 'Add Token in Settings',
+    authErrorTitle: 'GitHub Token is invalid or expired (401)',
+    authErrorDesc:
+      'Your locally saved Personal Access Token was rejected by GitHub. Please check or update it in Settings, or clear it to continue with anonymous search.',
+    authErrorSettings: 'Check Token in Settings',
+    authErrorClear: 'Clear Token & Retry',
     errorTitle: 'GitHub API request failed',
     retry: 'Retry',
     viewOnGitHub: 'View on GitHub',
@@ -197,6 +202,7 @@ export const enUS = {
     tokenPlaceholder: 'ghp_xxxxxxxxxxxxxxxxxxxx or github_pat_...',
     tokenCreateLink: 'Create a Fine-grained Token on GitHub',
     tokenSaved: 'Token saved',
+    tokenSavedInvalid: 'Token saved, but GitHub returned 401. Please verify it is valid and not expired.',
     tokenCleared: 'Token cleared',
     saveToken: 'Save Token',
     clearToken: 'Clear',
