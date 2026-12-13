@@ -1,6 +1,17 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Check, ExternalLink, Eye, EyeOff, KeyRound, Moon, Sun } from 'lucide-react';
+import {
+  AlertCircle,
+  Check,
+  Download,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Moon,
+  Sun,
+  Upload,
+} from 'lucide-react';
 import { cn } from 'cn';
 import { Button } from '@/components/ui/button';
 import {
@@ -13,7 +24,10 @@ import {
 import { Input } from '@/components/ui/input';
 import { Separator } from '@/components/ui/separator';
 import { formatResetCountdown } from '@/lib/date';
-import { useWorkbenchStore } from '@/store/useWorkbenchStore';
+import {
+  useWorkbenchStore,
+  validateBackupPayload,
+} from '@/store/useWorkbenchStore';
 
 export function SettingsModal() {
   const { t } = useTranslation();
@@ -26,38 +40,102 @@ export function SettingsModal() {
   const language = useWorkbenchStore((s) => s.language);
   const setLanguage = useWorkbenchStore((s) => s.setLanguage);
   const rateLimit = useWorkbenchStore((s) => s.rateLimit);
+  const exportBackupData = useWorkbenchStore((s) => s.exportBackupData);
+  const importBackupData = useWorkbenchStore((s) => s.importBackupData);
 
   const [tokenInput, setTokenInput] = useState(githubToken);
   const [showToken, setShowToken] = useState(false);
-  const [feedback, setFeedback] = useState<'saved' | 'cleared' | null>(null);
+  const [tokenFeedback, setTokenFeedback] = useState<'saved' | 'cleared' | null>(null);
+  const [dataFeedback, setDataFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (settingsOpen) {
       setTokenInput(githubToken);
       setShowToken(false);
-      setFeedback(null);
+      setTokenFeedback(null);
+      setDataFeedback(null);
     }
   }, [settingsOpen, githubToken]);
 
   const handleSaveToken = (e: React.FormEvent) => {
     e.preventDefault();
     setGithubToken(tokenInput);
-    setFeedback('saved');
-    setTimeout(() => setFeedback(null), 2000);
+    setTokenFeedback('saved');
+    setTimeout(() => setTokenFeedback(null), 2000);
   };
 
   const handleClearToken = () => {
     setTokenInput('');
     setGithubToken('');
-    setFeedback('cleared');
-    setTimeout(() => setFeedback(null), 2000);
+    setTokenFeedback('cleared');
+    setTimeout(() => setTokenFeedback(null), 2000);
+  };
+
+  const handleExport = () => {
+    const payload = exportBackupData();
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: 'application/json',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    a.href = url;
+    a.download = `octoprism-backup-${dateStamp}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    setDataFeedback({ type: 'success', message: t('settings.exportSuccess') });
+  };
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    try {
+      const text = await file.text();
+      const parsed: unknown = JSON.parse(text);
+      const validated = validateBackupPayload(parsed);
+      if (!validated) {
+        setDataFeedback({
+          type: 'error',
+          message: t('settings.importErrorInvalid'),
+        });
+        return;
+      }
+      const summary = importBackupData(validated);
+      const totalAdded =
+        summary.commandsAdded + summary.bookmarksAdded + summary.foldersAdded;
+      setDataFeedback({
+        type: 'success',
+        message:
+          totalAdded > 0
+            ? t('settings.importSuccess', {
+                commands: summary.commandsAdded,
+                bookmarks: summary.bookmarksAdded,
+                folders: summary.foldersAdded,
+              })
+            : t('settings.importNoNew'),
+      });
+    } catch {
+      setDataFeedback({
+        type: 'error',
+        message: t('settings.importErrorInvalid'),
+      });
+    }
   };
 
   const isAuthed = Boolean(githubToken.trim());
 
   return (
     <Dialog open={settingsOpen} onOpenChange={setSettingsOpen}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{t('settings.title')}</DialogTitle>
           <DialogDescription>{t('settings.desc')}</DialogDescription>
@@ -121,10 +199,10 @@ export function SettingsModal() {
               )}
             </div>
 
-            {feedback && (
+            {tokenFeedback && (
               <p className="flex items-center gap-1 text-xs text-emerald-500">
                 <Check className="size-3.5" />
-                {feedback === 'saved'
+                {tokenFeedback === 'saved'
                   ? t('settings.tokenSaved')
                   : t('settings.tokenCleared')}
               </p>
@@ -160,6 +238,68 @@ export function SettingsModal() {
                 </div>
               )}
             </div>
+          </div>
+
+          <Separator />
+
+          {/* Data Backup & Migration (Token strictly excluded) */}
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-foreground">
+                {t('settings.dataSection')}
+              </span>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleExport}
+                  className="h-7 gap-1.5 rounded-lg border-border/60 px-2.5 text-xs"
+                >
+                  <Download className="size-3" />
+                  {t('settings.exportJson')}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="h-7 gap-1.5 rounded-lg border-border/60 px-2.5 text-xs"
+                >
+                  <Upload className="size-3" />
+                  {t('settings.importJson')}
+                </Button>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".json,application/json"
+                  onChange={handleImportFile}
+                  className="hidden"
+                />
+              </div>
+            </div>
+
+            <p className="text-[11.5px] leading-relaxed text-muted-foreground">
+              {t('settings.dataHint')}
+            </p>
+
+            {dataFeedback && (
+              <p
+                className={cn(
+                  'flex items-center gap-1.5 text-xs',
+                  dataFeedback.type === 'success'
+                    ? 'text-emerald-500'
+                    : 'text-destructive',
+                )}
+              >
+                {dataFeedback.type === 'success' ? (
+                  <Check className="size-3.5 shrink-0" />
+                ) : (
+                  <AlertCircle className="size-3.5 shrink-0" />
+                )}
+                <span>{dataFeedback.message}</span>
+              </p>
+            )}
           </div>
 
           <Separator />

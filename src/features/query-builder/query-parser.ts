@@ -373,3 +373,48 @@ export function extractUserFilters(query: string): UserFiltersState {
     location,
   };
 }
+
+/**
+ * Appends `topic:<slug>` to the query if not already present (case-insensitive).
+ */
+export function appendTopicQualifier(query: string, topic: string): string {
+  const cleaned = topic.trim();
+  if (!cleaned) return query;
+
+  const targetLower = cleaned.toLowerCase();
+  const tokens = tokenizeQuery(query);
+  const alreadyExists = tokens.some(
+    (t) =>
+      t.type === 'qualifier' &&
+      !t.negated &&
+      t.key === 'topic' &&
+      stripQuotes(t.value).toLowerCase() === targetLower,
+  );
+
+  if (alreadyExists) return query;
+  const formatted = formatQualifierValue(cleaned);
+  return normalizeSpacing([...tokens.filter((t) => t.type !== 'whitespace').map((t) => t.raw), `topic:${formatted}`]);
+}
+
+/**
+ * Appends `label:<name>` to the query if not already present (case-insensitive),
+ * checking both standalone `label:foo` and comma-separated `label:foo,bar`.
+ */
+export function appendLabelQualifier(query: string, label: string): string {
+  const cleaned = label.trim();
+  if (!cleaned) return query;
+
+  const targetLower = cleaned.toLowerCase();
+  const tokens = tokenizeQuery(query);
+  const alreadyExists = tokens.some((t) => {
+    if (t.type !== 'qualifier' || t.negated || t.key !== 'label') return false;
+    return t.value
+      .split(',')
+      .map((part) => stripQuotes(part.trim()).toLowerCase())
+      .includes(targetLower);
+  });
+
+  if (alreadyExists) return query;
+  const formatted = formatQualifierValue(cleaned);
+  return normalizeSpacing([...tokens.filter((t) => t.type !== 'whitespace').map((t) => t.raw), `label:${formatted}`]);
+}

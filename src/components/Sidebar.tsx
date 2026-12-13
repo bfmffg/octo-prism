@@ -17,6 +17,7 @@ import {
   Users,
 } from 'lucide-react';
 import { cn } from 'cn';
+import { getShortcutKLabel } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { PRESET_SCENARIOS, type PresetScenario } from '@/features/presets/presets';
@@ -137,7 +138,7 @@ export function Sidebar() {
               {t('sidebar.quickSearchHint')}
             </span>
             <kbd className="rounded border border-border/70 bg-muted/60 px-1.5 py-0.5 font-mono text-[10px]">
-              ⌘K
+              {getShortcutKLabel()}
             </kbd>
           </button>
         )}

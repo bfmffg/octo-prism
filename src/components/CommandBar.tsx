@@ -18,6 +18,13 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { tokenizeQuery } from '@/features/query-builder/query-parser';
 import { buildGitHubWebSearchUrl } from '@/lib/github-api';
@@ -32,10 +39,12 @@ export function CommandBar({ isFetching }: { isFetching?: boolean }) {
   const setQuery = useWorkbenchStore((s) => s.setQuery);
   const executeQuery = useWorkbenchStore((s) => s.executeQuery);
   const saveCommand = useWorkbenchStore((s) => s.saveCommand);
+  const commandFolders = useWorkbenchStore((s) => s.commandFolders);
 
   const [copied, setCopied] = useState(false);
   const [saveDialogOpen, setSaveDialogOpen] = useState(false);
   const [commandTitle, setCommandTitle] = useState('');
+  const [selectedFolderId, setSelectedFolderId] = useState<string>('__none__');
   const [savedToast, setSavedToast] = useState(false);
 
   const highlightRef = useRef<HTMLDivElement>(null);
@@ -69,13 +78,17 @@ export function CommandBar({ isFetching }: { isFetching?: boolean }) {
   const handleOpenSaveDialog = () => {
     if (!query.trim()) return;
     setCommandTitle('');
+    setSelectedFolderId('__none__');
     setSaveDialogOpen(true);
   };
 
   const handleSaveConfirm = (e: React.FormEvent) => {
     e.preventDefault();
     if (!commandTitle.trim()) return;
-    saveCommand(commandTitle.trim());
+    saveCommand(
+      commandTitle.trim(),
+      selectedFolderId === '__none__' ? null : selectedFolderId,
+    );
     setSaveDialogOpen(false);
     setSavedToast(true);
     setTimeout(() => setSavedToast(false), 1800);
@@ -232,13 +245,45 @@ export function CommandBar({ isFetching }: { isFetching?: boolean }) {
               <DialogDescription>{t('commandBar.saveModalDesc')}</DialogDescription>
             </DialogHeader>
 
-            <div className="space-y-2.5">
+            <div className="space-y-3">
               <Input
                 autoFocus
                 value={commandTitle}
                 onChange={(e) => setCommandTitle(e.target.value)}
                 placeholder={t('commandBar.saveModalPlaceholder')}
               />
+
+              {commandFolders.length > 0 && (
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-muted-foreground">
+                    {t('commandBar.saveModalFolder')}
+                  </label>
+                  <Select
+                    value={selectedFolderId}
+                    onValueChange={(val) => setSelectedFolderId(val ?? '__none__')}
+                  >
+                    <SelectTrigger className="h-8 w-full text-xs">
+                      <SelectValue>
+                        {selectedFolderId === '__none__'
+                          ? t('savedView.uncategorized')
+                          : commandFolders.find((f) => f.id === selectedFolderId)?.name ??
+                            t('savedView.uncategorized')}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="__none__">
+                        {t('savedView.uncategorized')}
+                      </SelectItem>
+                      {commandFolders.map((folder) => (
+                        <SelectItem key={folder.id} value={folder.id}>
+                          {folder.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
+
               <div className="rounded-lg border border-border/60 bg-muted/40 px-3 py-2 font-mono text-xs text-muted-foreground break-all">
                 {query}
               </div>

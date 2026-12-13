@@ -66,13 +66,12 @@ export function QuickFilterBar() {
     executeQuery(nextQuery);
   };
 
-  // Repositories state
+  // Repositories state (only count filters strictly inside the collapsible panel)
   const repoFilters = extractRepoFilters(query);
   const repoAdvancedCount =
     (repoFilters.minStars || repoFilters.maxStars ? 1 : 0) +
     (repoFilters.license ? 1 : 0) +
-    (repoFilters.topic ? 1 : 0) +
-    (repoFilters.excludeArchived ? 1 : 0);
+    (repoFilters.topic ? 1 : 0);
 
   // Issues state
   const issueFilters = extractIssueFilters(query);

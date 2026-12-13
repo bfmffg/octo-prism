@@ -7,6 +7,12 @@ export type AppTheme = 'dark' | 'light';
 export type AppLanguage = 'zh-CN' | 'en-US';
 export type WorkbenchView = 'search' | 'saved' | 'bookmarks';
 
+export interface CollectionFolder {
+  id: string;
+  name: string;
+  createdAt: number;
+}
+
 export interface SavedCommand {
   id: string;
   title: string;
@@ -14,6 +20,7 @@ export interface SavedCommand {
   query: string;
   sort: string;
   order: 'desc' | 'asc';
+  folderId?: string | null;
   createdAt: number;
 }
 
@@ -26,7 +33,25 @@ export interface BookmarkedItem {
   avatarUrl?: string;
   language?: string | null;
   stars?: number;
+  folderId?: string | null;
+  note?: string;
+  tags?: string[];
   savedAt: number;
+}
+
+export interface OctoPrismBackupPayload {
+  version: 1;
+  exportedAt: string;
+  commandFolders: CollectionFolder[];
+  savedCommands: SavedCommand[];
+  bookmarkFolders: CollectionFolder[];
+  bookmarks: BookmarkedItem[];
+}
+
+export interface ImportResultSummary {
+  commandsAdded: number;
+  bookmarksAdded: number;
+  foldersAdded: number;
 }
 
 interface WorkbenchState {
@@ -35,7 +60,9 @@ interface WorkbenchState {
   language: AppLanguage;
   githubToken: string;
   sidebarCollapsed: boolean;
+  commandFolders: CollectionFolder[];
   savedCommands: SavedCommand[];
+  bookmarkFolders: CollectionFolder[];
   bookmarks: BookmarkedItem[];
 
   // Active workbench session state
@@ -51,7 +78,7 @@ interface WorkbenchState {
   settingsOpen: boolean;
   commandPaletteOpen: boolean;
 
-  // Actions
+  // Core actions
   setTheme: (theme: AppTheme) => void;
   toggleTheme: () => void;
   setLanguage: (language: AppLanguage) => void;
@@ -70,12 +97,33 @@ interface WorkbenchState {
   setSettingsOpen: (open: boolean) => void;
   setCommandPaletteOpen: (open: boolean) => void;
 
-  saveCommand: (title: string) => void;
+  // Saved commands & command folders
+  createCommandFolder: (name: string) => CollectionFolder | null;
+  renameCommandFolder: (id: string, name: string) => void;
+  deleteCommandFolder: (id: string) => void;
+  saveCommand: (title: string, folderId?: string | null) => void;
+  updateSavedCommand: (
+    id: string,
+    patch: Partial<Pick<SavedCommand, 'title' | 'query' | 'dimension' | 'folderId'>>,
+  ) => void;
   deleteSavedCommand: (id: string) => void;
   loadSavedCommand: (cmd: SavedCommand) => void;
 
+  // Bookmarks & bookmark folders
+  createBookmarkFolder: (name: string) => CollectionFolder | null;
+  renameBookmarkFolder: (id: string, name: string) => void;
+  deleteBookmarkFolder: (id: string) => void;
   toggleBookmark: (item: Omit<BookmarkedItem, 'savedAt'>) => void;
+  upsertBookmark: (item: Omit<BookmarkedItem, 'savedAt'>) => void;
+  updateBookmark: (
+    id: string,
+    patch: Partial<Pick<BookmarkedItem, 'folderId' | 'note' | 'tags'>>,
+  ) => void;
   removeBookmark: (id: string) => void;
+
+  // Backup export & import (strictly excludes githubToken)
+  exportBackupData: () => OctoPrismBackupPayload;
+  importBackupData: (payload: OctoPrismBackupPayload) => ImportResultSummary;
 }
 
 const DEFAULT_PRESET = getDefaultPreset();
@@ -107,6 +155,68 @@ const DEFAULT_QUERY_BY_DIMENSION: Record<
   },
 };
 
+function createId(prefix: string): string {
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+export function validateBackupPayload(raw: unknown): OctoPrismBackupPayload | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  if (obj.version !== 1) return null;
+
+  const isFolderArray = (arr: unknown): arr is CollectionFolder[] =>
+    Array.isArray(arr) &&
+    arr.every(
+      (f) =>
+        f &&
+        typeof f === 'object' &&
+        typeof (f as CollectionFolder).id === 'string' &&
+        typeof (f as CollectionFolder).name === 'string',
+    );
+
+  const isCommandArray = (arr: unknown): arr is SavedCommand[] =>
+    Array.isArray(arr) &&
+    arr.every(
+      (c) =>
+        c &&
+        typeof c === 'object' &&
+        typeof (c as SavedCommand).id === 'string' &&
+        typeof (c as SavedCommand).title === 'string' &&
+        typeof (c as SavedCommand).query === 'string' &&
+        ['repositories', 'issues', 'users', 'code'].includes((c as SavedCommand).dimension),
+    );
+
+  const isBookmarkArray = (arr: unknown): arr is BookmarkedItem[] =>
+    Array.isArray(arr) &&
+    arr.every(
+      (b) =>
+        b &&
+        typeof b === 'object' &&
+        typeof (b as BookmarkedItem).id === 'string' &&
+        typeof (b as BookmarkedItem).title === 'string' &&
+        typeof (b as BookmarkedItem).url === 'string' &&
+        ['repo', 'issue', 'user'].includes((b as BookmarkedItem).type),
+    );
+
+  if (
+    !isFolderArray(obj.commandFolders ?? []) ||
+    !isCommandArray(obj.savedCommands ?? []) ||
+    !isFolderArray(obj.bookmarkFolders ?? []) ||
+    !isBookmarkArray(obj.bookmarks ?? [])
+  ) {
+    return null;
+  }
+
+  return {
+    version: 1,
+    exportedAt: typeof obj.exportedAt === 'string' ? obj.exportedAt : new Date().toISOString(),
+    commandFolders: (obj.commandFolders as CollectionFolder[]) ?? [],
+    savedCommands: (obj.savedCommands as SavedCommand[]) ?? [],
+    bookmarkFolders: (obj.bookmarkFolders as CollectionFolder[]) ?? [],
+    bookmarks: (obj.bookmarks as BookmarkedItem[]) ?? [],
+  };
+}
+
 export const useWorkbenchStore = create<WorkbenchState>()(
   persist(
     (set, get) => ({
@@ -114,7 +224,9 @@ export const useWorkbenchStore = create<WorkbenchState>()(
       language: 'zh-CN',
       githubToken: '',
       sidebarCollapsed: false,
+      commandFolders: [],
       savedCommands: [],
+      bookmarkFolders: [],
       bookmarks: [],
 
       activeView: 'search',
@@ -188,22 +300,68 @@ export const useWorkbenchStore = create<WorkbenchState>()(
       setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
       setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
 
-      saveCommand: (title) => {
+      createCommandFolder: (name) => {
+        const trimmed = name.trim();
+        if (!trimmed) return null;
+        const folder: CollectionFolder = {
+          id: createId('cf'),
+          name: trimmed,
+          createdAt: Date.now(),
+        };
+        set((s) => ({ commandFolders: [...s.commandFolders, folder] }));
+        return folder;
+      },
+
+      renameCommandFolder: (id, name) => {
+        const trimmed = name.trim();
+        if (!trimmed) return;
+        set((s) => ({
+          commandFolders: s.commandFolders.map((f) =>
+            f.id === id ? { ...f, name: trimmed } : f,
+          ),
+        }));
+      },
+
+      deleteCommandFolder: (id) =>
+        set((s) => ({
+          commandFolders: s.commandFolders.filter((f) => f.id !== id),
+          savedCommands: s.savedCommands.map((cmd) =>
+            cmd.folderId === id ? { ...cmd, folderId: null } : cmd,
+          ),
+        })),
+
+      saveCommand: (title, folderId = null) => {
         const { dimension, query, sort, order, savedCommands } = get();
         const trimmedTitle = title.trim();
         const trimmedQuery = query.trim();
         if (!trimmedTitle || !trimmedQuery) return;
         const entry: SavedCommand = {
-          id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          id: createId('cmd'),
           title: trimmedTitle,
           dimension,
           query: trimmedQuery,
           sort,
           order,
+          folderId: folderId ?? null,
           createdAt: Date.now(),
         };
         set({ savedCommands: [entry, ...savedCommands] });
       },
+
+      updateSavedCommand: (id, patch) =>
+        set((s) => ({
+          savedCommands: s.savedCommands.map((cmd) =>
+            cmd.id === id
+              ? {
+                  ...cmd,
+                  ...(patch.title !== undefined ? { title: patch.title.trim() } : {}),
+                  ...(patch.query !== undefined ? { query: patch.query.trim() } : {}),
+                  ...(patch.dimension !== undefined ? { dimension: patch.dimension } : {}),
+                  ...(patch.folderId !== undefined ? { folderId: patch.folderId } : {}),
+                }
+              : cmd,
+          ),
+        })),
 
       deleteSavedCommand: (id) =>
         set((s) => ({
@@ -222,6 +380,36 @@ export const useWorkbenchStore = create<WorkbenchState>()(
           page: 1,
         }),
 
+      createBookmarkFolder: (name) => {
+        const trimmed = name.trim();
+        if (!trimmed) return null;
+        const folder: CollectionFolder = {
+          id: createId('bf'),
+          name: trimmed,
+          createdAt: Date.now(),
+        };
+        set((s) => ({ bookmarkFolders: [...s.bookmarkFolders, folder] }));
+        return folder;
+      },
+
+      renameBookmarkFolder: (id, name) => {
+        const trimmed = name.trim();
+        if (!trimmed) return;
+        set((s) => ({
+          bookmarkFolders: s.bookmarkFolders.map((f) =>
+            f.id === id ? { ...f, name: trimmed } : f,
+          ),
+        }));
+      },
+
+      deleteBookmarkFolder: (id) =>
+        set((s) => ({
+          bookmarkFolders: s.bookmarkFolders.filter((f) => f.id !== id),
+          bookmarks: s.bookmarks.map((item) =>
+            item.folderId === id ? { ...item, folderId: null } : item,
+          ),
+        })),
+
       toggleBookmark: (item) =>
         set((s) => {
           const exists = s.bookmarks.some((b) => b.id === item.id);
@@ -229,14 +417,111 @@ export const useWorkbenchStore = create<WorkbenchState>()(
             return { bookmarks: s.bookmarks.filter((b) => b.id !== item.id) };
           }
           return {
-            bookmarks: [{ ...item, savedAt: Date.now() }, ...s.bookmarks],
+            bookmarks: [
+              {
+                ...item,
+                folderId: item.folderId ?? null,
+                note: item.note ?? '',
+                tags: item.tags ?? [],
+                savedAt: Date.now(),
+              },
+              ...s.bookmarks,
+            ],
           };
         }),
+
+      upsertBookmark: (item) =>
+        set((s) => {
+          const existing = s.bookmarks.find((b) => b.id === item.id);
+          if (existing) {
+            return {
+              bookmarks: s.bookmarks.map((b) =>
+                b.id === item.id
+                  ? {
+                      ...b,
+                      ...item,
+                      folderId: item.folderId !== undefined ? item.folderId : b.folderId,
+                      note: item.note !== undefined ? item.note : b.note,
+                      tags: item.tags !== undefined ? item.tags : b.tags,
+                    }
+                  : b,
+              ),
+            };
+          }
+          return {
+            bookmarks: [
+              {
+                ...item,
+                folderId: item.folderId ?? null,
+                note: item.note ?? '',
+                tags: item.tags ?? [],
+                savedAt: Date.now(),
+              },
+              ...s.bookmarks,
+            ],
+          };
+        }),
+
+      updateBookmark: (id, patch) =>
+        set((s) => ({
+          bookmarks: s.bookmarks.map((b) =>
+            b.id === id
+              ? {
+                  ...b,
+                  ...(patch.folderId !== undefined ? { folderId: patch.folderId } : {}),
+                  ...(patch.note !== undefined ? { note: patch.note } : {}),
+                  ...(patch.tags !== undefined ? { tags: patch.tags } : {}),
+                }
+              : b,
+          ),
+        })),
 
       removeBookmark: (id) =>
         set((s) => ({
           bookmarks: s.bookmarks.filter((b) => b.id !== id),
         })),
+
+      exportBackupData: () => {
+        const { commandFolders, savedCommands, bookmarkFolders, bookmarks } = get();
+        return {
+          version: 1,
+          exportedAt: new Date().toISOString(),
+          commandFolders,
+          savedCommands,
+          bookmarkFolders,
+          bookmarks,
+        };
+      },
+
+      importBackupData: (payload) => {
+        const state = get();
+        const existingCmdFolderIds = new Set(state.commandFolders.map((f) => f.id));
+        const existingBmFolderIds = new Set(state.bookmarkFolders.map((f) => f.id));
+        const existingCmdIds = new Set(state.savedCommands.map((c) => c.id));
+        const existingBmIds = new Set(state.bookmarks.map((b) => b.id));
+
+        const newCmdFolders = payload.commandFolders.filter(
+          (f) => !existingCmdFolderIds.has(f.id),
+        );
+        const newBmFolders = payload.bookmarkFolders.filter(
+          (f) => !existingBmFolderIds.has(f.id),
+        );
+        const newCommands = payload.savedCommands.filter((c) => !existingCmdIds.has(c.id));
+        const newBookmarks = payload.bookmarks.filter((b) => !existingBmIds.has(b.id));
+
+        set({
+          commandFolders: [...state.commandFolders, ...newCmdFolders],
+          bookmarkFolders: [...state.bookmarkFolders, ...newBmFolders],
+          savedCommands: [...newCommands, ...state.savedCommands],
+          bookmarks: [...newBookmarks, ...state.bookmarks],
+        });
+
+        return {
+          commandsAdded: newCommands.length,
+          bookmarksAdded: newBookmarks.length,
+          foldersAdded: newCmdFolders.length + newBmFolders.length,
+        };
+      },
     }),
     {
       name: 'octoprism-workbench-v1',
@@ -245,7 +530,9 @@ export const useWorkbenchStore = create<WorkbenchState>()(
         language: state.language,
         githubToken: state.githubToken,
         sidebarCollapsed: state.sidebarCollapsed,
+        commandFolders: state.commandFolders,
         savedCommands: state.savedCommands,
+        bookmarkFolders: state.bookmarkFolders,
         bookmarks: state.bookmarks,
       }),
     },

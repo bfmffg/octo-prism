@@ -1,8 +1,10 @@
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import {
   AlertTriangle,
   Bookmark,
+  Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -10,6 +12,8 @@ import {
   Clock,
   ExternalLink,
   FileCode2,
+  Folder,
+  FolderPlus,
   GitFork,
   GitPullRequest,
   KeyRound,
@@ -17,11 +21,18 @@ import {
   Scale,
   SearchX,
   Star,
+  Trash2,
   User as UserIcon,
 } from 'lucide-react';
 import { cn } from 'cn';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Skeleton } from '@/components/ui/skeleton';
+import {
+  appendLabelQualifier,
+  appendTopicQualifier,
+} from '@/features/query-builder/query-parser';
 import {
   formatCompactNumber,
   formatRelativeTime,
@@ -36,7 +47,10 @@ import {
   type GitHubRepoItem,
   type GitHubUserItem,
 } from '@/lib/github-api';
-import { useWorkbenchStore } from '@/store/useWorkbenchStore';
+import {
+  useWorkbenchStore,
+  type BookmarkedItem,
+} from '@/store/useWorkbenchStore';
 
 const LANGUAGE_COLORS: Record<string, string> = {
   TypeScript: '#3178c6',
@@ -323,12 +337,17 @@ function RepoRow({
   locale: 'zh-CN' | 'en-US';
 }) {
   const { t } = useTranslation();
-  const bookmarks = useWorkbenchStore((s) => s.bookmarks);
-  const toggleBookmark = useWorkbenchStore((s) => s.toggleBookmark);
-  const bookmarkId = `repo:${repo.id}`;
-  const isBookmarked = bookmarks.some((b) => b.id === bookmarkId);
+  const query = useWorkbenchStore((s) => s.query);
+  const executeQuery = useWorkbenchStore((s) => s.executeQuery);
 
   const langColor = repo.language ? LANGUAGE_COLORS[repo.language] ?? '#8b949e' : null;
+
+  const handleTopicClick = (topic: string) => {
+    const next = appendTopicQualifier(query, topic);
+    if (next !== query) {
+      executeQuery(next);
+    }
+  };
 
   return (
     <article className="group flex items-start justify-between gap-4 px-4 py-3.5 transition-colors hover:bg-muted/30">
@@ -365,12 +384,15 @@ function RepoRow({
         {repo.topics && repo.topics.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
             {repo.topics.slice(0, 5).map((topic) => (
-              <span
+              <button
                 key={topic}
-                className="rounded-md border border-border/50 bg-muted/40 px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground"
+                type="button"
+                onClick={() => handleTopicClick(topic)}
+                title={t('results.clickToFilterTopic', { topic })}
+                className="cursor-pointer rounded-md border border-border/50 bg-muted/40 px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground transition-colors hover:border-foreground/30 hover:bg-muted/80 hover:text-foreground"
               >
                 {topic}
-              </span>
+              </button>
             ))}
           </div>
         )}
@@ -406,30 +428,18 @@ function RepoRow({
       </div>
 
       <div className="flex shrink-0 items-center gap-1">
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          onClick={() =>
-            toggleBookmark({
-              id: bookmarkId,
-              type: 'repo',
-              title: repo.full_name,
-              subtitle: repo.description ?? '',
-              url: repo.html_url,
-              avatarUrl: repo.owner.avatar_url,
-              language: repo.language,
-              stars: repo.stargazers_count,
-            })
-          }
-          title={isBookmarked ? t('results.bookmarked') : t('results.bookmark')}
-          className={cn(
-            'text-muted-foreground hover:text-foreground',
-            isBookmarked && 'text-amber-500 hover:text-amber-500',
-          )}
-        >
-          <Bookmark className={cn('size-3.5', isBookmarked && 'fill-current')} />
-        </Button>
+        <BookmarkActionButton
+          item={{
+            id: `repo:${repo.id}`,
+            type: 'repo',
+            title: repo.full_name,
+            subtitle: repo.description ?? '',
+            url: repo.html_url,
+            avatarUrl: repo.owner.avatar_url,
+            language: repo.language,
+            stars: repo.stargazers_count,
+          }}
+        />
       </div>
     </article>
   );
@@ -443,14 +453,19 @@ function IssueRow({
   locale: 'zh-CN' | 'en-US';
 }) {
   const { t } = useTranslation();
-  const bookmarks = useWorkbenchStore((s) => s.bookmarks);
-  const toggleBookmark = useWorkbenchStore((s) => s.toggleBookmark);
-  const bookmarkId = `issue:${issue.id}`;
-  const isBookmarked = bookmarks.some((b) => b.id === bookmarkId);
+  const query = useWorkbenchStore((s) => s.query);
+  const executeQuery = useWorkbenchStore((s) => s.executeQuery);
 
   const isPr = Boolean(issue.pull_request);
   const repoFullName = extractRepoNameFromApiUrl(issue.repository_url);
   const isUnassigned = !issue.assignee && (!issue.assignees || issue.assignees.length === 0);
+
+  const handleLabelClick = (labelName: string) => {
+    const next = appendLabelQualifier(query, labelName);
+    if (next !== query) {
+      executeQuery(next);
+    }
+  };
 
   return (
     <article className="group flex items-start justify-between gap-4 px-4 py-3.5 transition-colors hover:bg-muted/30">
@@ -484,9 +499,12 @@ function IssueRow({
         {issue.labels.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
             {issue.labels.slice(0, 6).map((label) => (
-              <span
+              <button
                 key={label.id ?? label.name}
-                className="inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-muted/40 px-2 py-0.5 text-[11px] text-foreground/85"
+                type="button"
+                onClick={() => handleLabelClick(label.name)}
+                title={t('results.clickToFilterLabel', { label: label.name })}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-border/60 bg-muted/40 px-2 py-0.5 text-[11px] text-foreground/85 transition-colors hover:border-foreground/30 hover:bg-muted/80 hover:text-foreground"
               >
                 {label.color && (
                   <span
@@ -495,7 +513,7 @@ function IssueRow({
                   />
                 )}
                 {label.name}
-              </span>
+              </button>
             ))}
           </div>
         )}
@@ -520,38 +538,22 @@ function IssueRow({
         </div>
       </div>
 
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-sm"
-        onClick={() =>
-          toggleBookmark({
-            id: bookmarkId,
-            type: 'issue',
-            title: issue.title,
-            subtitle: `${repoFullName} #${issue.number}`,
-            url: issue.html_url,
-            avatarUrl: issue.user.avatar_url,
-          })
-        }
-        title={isBookmarked ? t('results.bookmarked') : t('results.bookmark')}
-        className={cn(
-          'shrink-0 text-muted-foreground hover:text-foreground',
-          isBookmarked && 'text-amber-500 hover:text-amber-500',
-        )}
-      >
-        <Bookmark className={cn('size-3.5', isBookmarked && 'fill-current')} />
-      </Button>
+      <BookmarkActionButton
+        item={{
+          id: `issue:${issue.id}`,
+          type: 'issue',
+          title: issue.title,
+          subtitle: `${repoFullName} #${issue.number}`,
+          url: issue.html_url,
+          avatarUrl: issue.user.avatar_url,
+        }}
+      />
     </article>
   );
 }
 
 function UserRow({ user }: { user: GitHubUserItem }) {
   const { t } = useTranslation();
-  const bookmarks = useWorkbenchStore((s) => s.bookmarks);
-  const toggleBookmark = useWorkbenchStore((s) => s.toggleBookmark);
-  const bookmarkId = `user:${user.id}`;
-  const isBookmarked = bookmarks.some((b) => b.id === bookmarkId);
 
   return (
     <article className="group flex items-center justify-between gap-4 px-4 py-3.5 transition-colors hover:bg-muted/30">
@@ -591,30 +593,163 @@ function UserRow({ user }: { user: GitHubUserItem }) {
           <span>{t('results.viewOnGitHub')}</span>
           <ExternalLink className="size-3" />
         </a>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          onClick={() =>
-            toggleBookmark({
-              id: bookmarkId,
-              type: 'user',
-              title: `@${user.login}`,
-              subtitle: user.type,
-              url: user.html_url,
-              avatarUrl: user.avatar_url,
-            })
-          }
-          title={isBookmarked ? t('results.bookmarked') : t('results.bookmark')}
-          className={cn(
-            'text-muted-foreground hover:text-foreground',
-            isBookmarked && 'text-amber-500 hover:text-amber-500',
-          )}
-        >
-          <Bookmark className={cn('size-3.5', isBookmarked && 'fill-current')} />
-        </Button>
+        <BookmarkActionButton
+          item={{
+            id: `user:${user.id}`,
+            type: 'user',
+            title: `@${user.login}`,
+            subtitle: user.type,
+            url: user.html_url,
+            avatarUrl: user.avatar_url,
+          }}
+        />
       </div>
     </article>
+  );
+}
+
+function BookmarkActionButton({
+  item,
+}: {
+  item: Omit<BookmarkedItem, 'savedAt'>;
+}) {
+  const { t } = useTranslation();
+  const bookmarks = useWorkbenchStore((s) => s.bookmarks);
+  const bookmarkFolders = useWorkbenchStore((s) => s.bookmarkFolders);
+  const upsertBookmark = useWorkbenchStore((s) => s.upsertBookmark);
+  const updateBookmark = useWorkbenchStore((s) => s.updateBookmark);
+  const removeBookmark = useWorkbenchStore((s) => s.removeBookmark);
+  const createBookmarkFolder = useWorkbenchStore((s) => s.createBookmarkFolder);
+
+  const existing = bookmarks.find((b) => b.id === item.id);
+  const isBookmarked = Boolean(existing);
+
+  const [open, setOpen] = useState(false);
+  const [newFolderName, setNewFolderName] = useState('');
+
+  const handleOpenChange = (nextOpen: boolean) => {
+    if (nextOpen && !isBookmarked) {
+      upsertBookmark({ ...item, folderId: null });
+    }
+    setOpen(nextOpen);
+  };
+
+  const handleCreateFolder = (e: React.FormEvent) => {
+    e.preventDefault();
+    const created = createBookmarkFolder(newFolderName);
+    if (created) {
+      updateBookmark(item.id, { folderId: created.id });
+      setNewFolderName('');
+    }
+  };
+
+  return (
+    <Popover open={open} onOpenChange={handleOpenChange}>
+      <PopoverTrigger
+        render={
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            title={isBookmarked ? t('results.bookmarked') : t('results.bookmark')}
+            className={cn(
+              'shrink-0 text-muted-foreground hover:text-foreground',
+              isBookmarked && 'text-amber-500 hover:text-amber-500',
+            )}
+          >
+            <Bookmark className={cn('size-3.5', isBookmarked && 'fill-current')} />
+          </Button>
+        }
+      />
+      <PopoverContent align="end" className="w-64 p-3 space-y-2.5">
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-medium text-foreground">
+            {t('results.bookmarkPopoverTitle')}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              removeBookmark(item.id);
+              setOpen(false);
+            }}
+            className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-destructive"
+          >
+            <Trash2 className="size-3" />
+            {t('results.bookmarkRemove')}
+          </button>
+        </div>
+
+        {/* Folder selector list */}
+        <div className="max-h-36 space-y-0.5 overflow-y-auto">
+          <button
+            type="button"
+            onClick={() => updateBookmark(item.id, { folderId: null })}
+            className={cn(
+              'flex w-full items-center justify-between rounded-md px-2 py-1.5 text-xs transition-colors',
+              !existing?.folderId
+                ? 'bg-foreground/10 font-medium text-foreground'
+                : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground',
+            )}
+          >
+            <span className="flex items-center gap-2 truncate">
+              <Folder className="size-3.5 opacity-70" />
+              {t('bookmarksView.uncategorized')}
+            </span>
+            {!existing?.folderId && <Check className="size-3" />}
+          </button>
+
+          {bookmarkFolders.map((folder) => {
+            const selected = existing?.folderId === folder.id;
+            return (
+              <button
+                key={folder.id}
+                type="button"
+                onClick={() => updateBookmark(item.id, { folderId: folder.id })}
+                className={cn(
+                  'flex w-full items-center justify-between rounded-md px-2 py-1.5 text-xs transition-colors',
+                  selected
+                    ? 'bg-foreground/10 font-medium text-foreground'
+                    : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground',
+                )}
+              >
+                <span className="flex items-center gap-2 truncate">
+                  <Folder className="size-3.5 opacity-70" />
+                  <span className="truncate">{folder.name}</span>
+                </span>
+                {selected && <Check className="size-3 shrink-0" />}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Inline new folder */}
+        <form onSubmit={handleCreateFolder} className="flex items-center gap-1">
+          <Input
+            value={newFolderName}
+            onChange={(e) => setNewFolderName(e.target.value)}
+            placeholder={t('results.bookmarkNewFolderPlaceholder')}
+            className="h-7 text-xs"
+          />
+          <Button
+            type="submit"
+            size="icon-sm"
+            variant="outline"
+            disabled={!newFolderName.trim()}
+            className="h-7 w-7 shrink-0"
+          >
+            <FolderPlus className="size-3.5" />
+          </Button>
+        </form>
+
+        {/* Quick note input */}
+        <Input
+          value={existing?.note ?? ''}
+          onChange={(e) => updateBookmark(item.id, { note: e.target.value })}
+          placeholder={t('results.bookmarkNotePlaceholder')}
+          className="h-7 text-xs"
+        />
+      </PopoverContent>
+    </Popover>
   );
 }
 
