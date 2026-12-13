@@ -6,6 +6,9 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Cloud,
+  CloudDownload,
+  CloudUpload,
   Download,
   ExternalLink,
   Eye,
@@ -28,6 +31,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Separator } from '@/components/ui/separator';
+import { Switch } from '@/components/ui/switch';
 import { formatResetCountdown } from '@/lib/date';
 import {
   fetchAuthenticatedUser,
@@ -42,6 +46,13 @@ import {
 
 const GITHUB_TOKEN_CREATE_URL =
   'https://github.com/settings/personal-access-tokens/new?name=OctoPrism&description=Read-only+token+for+OctoPrism';
+const GITHUB_TOKEN_MANAGE_URL = 'https://github.com/settings/personal-access-tokens';
+
+function formatDateTime(timestamp: number): string {
+  const d = new Date(timestamp);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
 
 export function SettingsModal() {
   const { t } = useTranslation();
@@ -64,6 +75,23 @@ export function SettingsModal() {
   const lastBackupAt = useWorkbenchStore((s) => s.lastBackupAt);
   const savedCommandsCount = useWorkbenchStore((s) => s.savedCommands.length);
   const bookmarksCount = useWorkbenchStore((s) => s.bookmarks.length);
+  const hiddenPresetsCount = useWorkbenchStore((s) => s.hiddenPresetIds.length);
+  const presetOverridesCount = useWorkbenchStore(
+    (s) => Object.keys(s.presetOverrides).length,
+  );
+
+  // Cloud Sync state
+  const syncGistId = useWorkbenchStore((s) => s.syncGistId);
+  const autoSyncEnabled = useWorkbenchStore((s) => s.autoSyncEnabled);
+  const lastSyncedAt = useWorkbenchStore((s) => s.lastSyncedAt);
+  const syncStatus = useWorkbenchStore((s) => s.syncStatus);
+  const syncError = useWorkbenchStore((s) => s.syncError);
+  const cloudBackupDetected = useWorkbenchStore((s) => s.cloudBackupDetected);
+  const setAutoSyncEnabled = useWorkbenchStore((s) => s.setAutoSyncEnabled);
+  const discoverCloudSyncGist = useWorkbenchStore((s) => s.discoverCloudSyncGist);
+  const pushToCloudSync = useWorkbenchStore((s) => s.pushToCloudSync);
+  const pullFromCloudSync = useWorkbenchStore((s) => s.pullFromCloudSync);
+  const clearSyncFeedback = useWorkbenchStore((s) => s.clearSyncFeedback);
 
   const remindBackup = shouldRemindBackup(
     savedCommandsCount,
@@ -73,11 +101,18 @@ export function SettingsModal() {
   const lastBackupDateStr = lastBackupAt
     ? new Date(lastBackupAt).toISOString().slice(0, 10)
     : null;
+  const hasLocalData =
+    savedCommandsCount > 0 ||
+    bookmarksCount > 0 ||
+    hiddenPresetsCount > 0 ||
+    presetOverridesCount > 0;
 
   const [tokenInput, setTokenInput] = useState(githubToken);
   const [showToken, setShowToken] = useState(false);
   const [verifying, setVerifying] = useState(false);
   const [guideOpen, setGuideOpen] = useState(true);
+  const [confirmRestore, setConfirmRestore] = useState(false);
+  const [syncSuccessMsg, setSyncSuccessMsg] = useState<string | null>(null);
   const [tokenFeedback, setTokenFeedback] = useState<{
     type: 'success' | 'error';
     message: string;
@@ -94,6 +129,8 @@ export function SettingsModal() {
       setTokenInput(useWorkbenchStore.getState().githubToken);
       setShowToken(false);
       setVerifying(false);
+      setConfirmRestore(false);
+      setSyncSuccessMsg(null);
       setTokenFeedback(null);
       setDataFeedback(null);
     }
@@ -125,6 +162,7 @@ export function SettingsModal() {
       setGithubAuth(cleaned, user);
       setTokenFeedback({ type: 'success', message: t('settings.tokenSaved') });
       await refreshQuotaAndQueries(cleaned);
+      void discoverCloudSyncGist();
     } catch (err) {
       const isAuthErr = err instanceof GitHubApiError && err.status === 401;
       setTokenFeedback({
@@ -140,9 +178,39 @@ export function SettingsModal() {
 
   const handleDisconnect = async () => {
     setTokenInput('');
+    setConfirmRestore(false);
+    setSyncSuccessMsg(null);
     clearGithubAuth();
     setTokenFeedback({ type: 'success', message: t('settings.tokenCleared') });
     await refreshQuotaAndQueries('');
+  };
+
+  const handleCloudUpload = async () => {
+    setConfirmRestore(false);
+    setSyncSuccessMsg(null);
+    const ok = await pushToCloudSync();
+    if (ok) {
+      setSyncSuccessMsg(t('settings.cloudSyncPushSuccess'));
+    }
+  };
+
+  const handleCloudRestoreClick = () => {
+    setSyncSuccessMsg(null);
+    clearSyncFeedback();
+    if (hasLocalData) {
+      setConfirmRestore(true);
+    } else {
+      void executeCloudRestore();
+    }
+  };
+
+  const executeCloudRestore = async () => {
+    setConfirmRestore(false);
+    setSyncSuccessMsg(null);
+    const ok = await pullFromCloudSync();
+    if (ok) {
+      setSyncSuccessMsg(t('settings.cloudSyncPullSuccess'));
+    }
   };
 
   const handleExport = () => {
@@ -203,6 +271,20 @@ export function SettingsModal() {
 
   const isAuthed = Boolean(githubToken.trim());
   const isConnectedProfile = isAuthed && Boolean(githubUser);
+  const isSyncing = syncStatus === 'syncing';
+
+  const syncErrorMessage =
+    syncError === 'GIST_PERMISSION_DENIED'
+      ? t('settings.cloudSyncErrPermission')
+      : syncError === 'GIST_AUTH_FAILED'
+        ? t('settings.cloudSyncErrAuth')
+        : syncError === 'GIST_NOT_FOUND'
+          ? t('settings.cloudSyncErrNotFound')
+          : syncError === 'GIST_INVALID_DATA'
+            ? t('settings.cloudSyncErrInvalid')
+            : syncError
+              ? t('settings.cloudSyncErrGeneric')
+              : null;
 
   return (
     <Dialog open={settingsOpen} onOpenChange={setSettingsOpen}>
@@ -401,7 +483,164 @@ export function SettingsModal() {
 
           <Separator />
 
-          {/* Data Backup & Migration (Token & User strictly excluded) */}
+          {/* Cloud Sync Section (Private GitHub Gist) */}
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+                <Cloud className="size-3.5 text-muted-foreground" />
+                {t('settings.cloudSyncSection')}
+              </span>
+
+              {isAuthed && (
+                <div className="flex items-center gap-2.5">
+                  {syncGistId && (
+                    <a
+                      href={`https://gist.github.com/${syncGistId}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title={t('settings.cloudSyncViewGist')}
+                      className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground"
+                    >
+                      <ExternalLink className="size-3" />
+                    </a>
+                  )}
+                  <label className="flex cursor-pointer items-center gap-1.5 text-[11.5px] text-muted-foreground">
+                    <span>{t('settings.cloudSyncAutoLabel')}</span>
+                    <Switch
+                      checked={autoSyncEnabled}
+                      onCheckedChange={setAutoSyncEnabled}
+                    />
+                  </label>
+                </div>
+              )}
+            </div>
+
+            {!isAuthed ? (
+              <div className="rounded-lg border border-dashed border-border/60 bg-muted/20 px-3 py-2.5 text-[11.5px] text-muted-foreground/80">
+                {t('settings.cloudSyncDisconnectedHint')}
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                <p className="text-[11.5px] leading-relaxed text-muted-foreground">
+                  {t('settings.cloudSyncAutoHint')}
+                </p>
+
+                {cloudBackupDetected && (
+                  <div className="flex items-center gap-1.5 rounded-lg border border-sky-500/25 bg-sky-500/10 px-2.5 py-2 text-[11.5px] text-sky-700 dark:text-sky-300">
+                    <Cloud className="size-3.5 shrink-0" />
+                    <span>{t('settings.cloudSyncDetected')}</span>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={isSyncing}
+                      onClick={handleCloudUpload}
+                      className="h-7 gap-1.5 rounded-lg border-border/60 px-2.5 text-xs"
+                    >
+                      {isSyncing ? (
+                        <Loader2 className="size-3 animate-spin" />
+                      ) : (
+                        <CloudUpload className="size-3" />
+                      )}
+                      {isSyncing
+                        ? t('settings.cloudSyncSyncing')
+                        : t('settings.cloudSyncUpload')}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={isSyncing}
+                      onClick={handleCloudRestoreClick}
+                      className="h-7 gap-1.5 rounded-lg border-border/60 px-2.5 text-xs"
+                    >
+                      <CloudDownload className="size-3" />
+                      {t('settings.cloudSyncRestore')}
+                    </Button>
+                  </div>
+
+                  {lastSyncedAt && (
+                    <span className="font-mono text-[11px] text-muted-foreground/80">
+                      {t('settings.cloudSyncLastSynced', {
+                        time: formatDateTime(lastSyncedAt),
+                      })}
+                    </span>
+                  )}
+                </div>
+
+                {/* Lightweight inline confirmation before overwriting local data */}
+                {confirmRestore && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11.5px]">
+                    <span className="text-amber-700 dark:text-amber-300">
+                      {t('settings.cloudSyncConfirmRestore')}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        type="button"
+                        size="xs"
+                        onClick={executeCloudRestore}
+                        className="h-6 px-2 text-[11px]"
+                      >
+                        {t('settings.cloudSyncConfirmRestoreBtn')}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        onClick={() => setConfirmRestore(false)}
+                        className="h-6 px-2 text-[11px]"
+                      >
+                        {t('commandBar.cancel')}
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
+                {syncSuccessMsg && syncStatus !== 'error' && (
+                  <p className="flex items-center gap-1.5 text-xs text-emerald-500">
+                    <Check className="size-3.5 shrink-0" />
+                    <span>{syncSuccessMsg}</span>
+                  </p>
+                )}
+
+                {syncErrorMessage && (
+                  <div
+                    className={cn(
+                      'space-y-1.5 rounded-lg border px-3 py-2 text-[11.5px] leading-relaxed',
+                      syncError === 'GIST_PERMISSION_DENIED'
+                        ? 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                        : 'border-destructive/30 bg-destructive/10 text-destructive',
+                    )}
+                  >
+                    <div className="flex items-start gap-1.5">
+                      <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
+                      <span>{syncErrorMessage}</span>
+                    </div>
+                    {syncError === 'GIST_PERMISSION_DENIED' && (
+                      <a
+                        href={GITHUB_TOKEN_MANAGE_URL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 font-medium underline underline-offset-4 hover:opacity-80"
+                      >
+                        {t('settings.cloudSyncErrPermissionLink')}
+                        <ExternalLink className="size-2.5" />
+                      </a>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          <Separator />
+
+          {/* Local Data Backup & Migration (offline fallback; Token & User strictly excluded) */}
           <div className="space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-medium text-foreground">

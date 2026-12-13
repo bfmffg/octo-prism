@@ -42,8 +42,20 @@ export default function App() {
   const githubToken = useWorkbenchStore((s) => s.githubToken);
   const githubUser = useWorkbenchStore((s) => s.githubUser);
   const setGithubAuth = useWorkbenchStore((s) => s.setGithubAuth);
+  const autoSyncEnabled = useWorkbenchStore((s) => s.autoSyncEnabled);
+  const lastLocalMutationAt = useWorkbenchStore((s) => s.lastLocalMutationAt);
+  const pushToCloudSync = useWorkbenchStore((s) => s.pushToCloudSync);
 
   const queryResult = useGitHubSearchQuery();
+
+  // 5-second debounced auto-sync when local collections/presets change
+  useEffect(() => {
+    if (!autoSyncEnabled || !githubToken.trim() || lastLocalMutationAt === 0) return;
+    const timer = window.setTimeout(() => {
+      void pushToCloudSync();
+    }, 5000);
+    return () => window.clearTimeout(timer);
+  }, [autoSyncEnabled, githubToken, lastLocalMutationAt, pushToCloudSync]);
 
   // Hydrate githubUser profile if a legacy persisted token exists without cached user info
   useEffect(() => {

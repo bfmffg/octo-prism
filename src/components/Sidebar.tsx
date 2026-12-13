@@ -9,6 +9,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Pencil,
+  RefreshCw,
   RotateCcw,
   Search,
   Settings,
@@ -68,6 +69,8 @@ export function Sidebar() {
   const rateLimit = useWorkbenchStore((s) => s.rateLimit);
   const githubToken = useWorkbenchStore((s) => s.githubToken);
   const githubUser = useWorkbenchStore((s) => s.githubUser);
+  const autoSyncEnabled = useWorkbenchStore((s) => s.autoSyncEnabled);
+  const syncStatus = useWorkbenchStore((s) => s.syncStatus);
   const theme = useWorkbenchStore((s) => s.theme);
   const toggleTheme = useWorkbenchStore((s) => s.toggleTheme);
   const language = useWorkbenchStore((s) => s.language);
@@ -343,8 +346,13 @@ export function Sidebar() {
                       <span className="absolute -right-0.5 -bottom-0.5 size-2 rounded-full border border-sidebar bg-emerald-500" />
                     </div>
                     {!sidebarCollapsed && (
-                      <span className="truncate font-mono text-xs text-foreground/90">
-                        @{githubUser.login}
+                      <span className="flex min-w-0 flex-1 items-center justify-between gap-1.5">
+                        <span className="truncate font-mono text-xs text-foreground/90">
+                          @{githubUser.login}
+                        </span>
+                        {autoSyncEnabled && syncStatus === 'syncing' && (
+                          <RefreshCw className="size-3 shrink-0 animate-spin text-muted-foreground" />
+                        )}
                       </span>
                     )}
                   </button>

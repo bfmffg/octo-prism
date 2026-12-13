@@ -1,9 +1,14 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import type {
-  GitHubAuthenticatedUser,
-  RateLimitInfo,
-  SearchDimension,
+import {
+  findSyncGist,
+  getSyncGist,
+  GistSyncError,
+  upsertSyncGist,
+  type GistSyncErrorCode,
+  type GitHubAuthenticatedUser,
+  type RateLimitInfo,
+  type SearchDimension,
 } from '@/lib/github-api';
 import {
   getDefaultPreset,
@@ -54,7 +59,10 @@ export interface PresetOverride {
   sort?: string;
 }
 
+export type SyncStatus = 'idle' | 'syncing' | 'success' | 'error';
+
 export interface OctoPrismBackupPayload {
+  schemaVersion?: 1;
   version: 1;
   exportedAt: string;
   commandFolders: CollectionFolder[];
@@ -85,8 +93,11 @@ interface WorkbenchState {
   hiddenPresetIds: string[];
   presetOverrides: Record<string, PresetOverride>;
   lastBackupAt: number | null;
+  syncGistId: string | null;
+  autoSyncEnabled: boolean;
+  lastSyncedAt: number | null;
 
-  // Active workbench session state
+  // Active workbench session state (non-persisted)
   activeView: WorkbenchView;
   activePresetId: string | null;
   dimension: SearchDimension;
@@ -98,6 +109,10 @@ interface WorkbenchState {
   rateLimit: RateLimitInfo | null;
   settingsOpen: boolean;
   commandPaletteOpen: boolean;
+  syncStatus: SyncStatus;
+  syncError: GistSyncErrorCode | null;
+  cloudBackupDetected: boolean;
+  lastLocalMutationAt: number;
 
   // Core actions
   setTheme: (theme: AppTheme) => void;
@@ -151,6 +166,13 @@ interface WorkbenchState {
   exportBackupData: () => OctoPrismBackupPayload;
   importBackupData: (payload: OctoPrismBackupPayload) => ImportResultSummary;
   markBackupExported: () => void;
+
+  // Cloud Sync (GitHub Private Gist)
+  setAutoSyncEnabled: (enabled: boolean) => void;
+  discoverCloudSyncGist: () => Promise<boolean>;
+  pushToCloudSync: () => Promise<boolean>;
+  pullFromCloudSync: () => Promise<boolean>;
+  clearSyncFeedback: () => void;
 }
 
 const DEFAULT_PRESET = getDefaultPreset();
@@ -197,7 +219,7 @@ function createId(prefix: string): string {
 export function validateBackupPayload(raw: unknown): OctoPrismBackupPayload | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
-  if (obj.version !== 1) return null;
+  if (obj.version !== 1 && obj.schemaVersion !== 1) return null;
 
   const isFolderArray = (arr: unknown): arr is CollectionFolder[] =>
     Array.isArray(arr) &&
@@ -317,6 +339,7 @@ export function validateBackupPayload(raw: unknown): OctoPrismBackupPayload | nu
   }
 
   return {
+    schemaVersion: 1,
     version: 1,
     exportedAt: typeof obj.exportedAt === 'string' ? obj.exportedAt : new Date().toISOString(),
     commandFolders,
@@ -358,6 +381,9 @@ export const useWorkbenchStore = create<WorkbenchState>()(
       hiddenPresetIds: [],
       presetOverrides: {},
       lastBackupAt: null,
+      syncGistId: null,
+      autoSyncEnabled: false,
+      lastSyncedAt: null,
 
       activeView: 'search',
       activePresetId: DEFAULT_PRESET.id,
@@ -370,6 +396,10 @@ export const useWorkbenchStore = create<WorkbenchState>()(
       rateLimit: null,
       settingsOpen: false,
       commandPaletteOpen: false,
+      syncStatus: 'idle',
+      syncError: null,
+      cloudBackupDetected: false,
+      lastLocalMutationAt: 0,
 
       setTheme: (theme) => set({ theme }),
       toggleTheme: () => set((s) => ({ theme: s.theme === 'dark' ? 'light' : 'dark' })),
@@ -392,6 +422,12 @@ export const useWorkbenchStore = create<WorkbenchState>()(
         set({
           githubToken: '',
           githubUser: null,
+          syncGistId: null,
+          autoSyncEnabled: false,
+          lastSyncedAt: null,
+          syncStatus: 'idle',
+          syncError: null,
+          cloudBackupDetected: false,
         }),
       setSidebarCollapsed: (sidebarCollapsed) => set({ sidebarCollapsed }),
       toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
@@ -460,7 +496,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
           nextOverrides[id] = merged;
         }
 
-        set({ presetOverrides: nextOverrides });
+        set({ presetOverrides: nextOverrides, lastLocalMutationAt: Date.now() });
 
         if (state.activePresetId === id) {
           const base = PRESET_SCENARIOS.find((p) => p.id === id);
@@ -485,7 +521,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
           ? state.hiddenPresetIds
           : [...state.hiddenPresetIds, id];
 
-        set({ hiddenPresetIds: nextHidden });
+        set({ hiddenPresetIds: nextHidden, lastLocalMutationAt: Date.now() });
 
         if (state.activePresetId === id) {
           const nextVisible = PRESET_SCENARIOS.find((p) => !nextHidden.includes(p.id));
@@ -502,6 +538,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
         set({
           hiddenPresetIds: [],
           presetOverrides: {},
+          lastLocalMutationAt: Date.now(),
         });
         if (state.activePresetId) {
           const base = PRESET_SCENARIOS.find((p) => p.id === state.activePresetId);
@@ -531,7 +568,10 @@ export const useWorkbenchStore = create<WorkbenchState>()(
           name: trimmed,
           createdAt: Date.now(),
         };
-        set((s) => ({ commandFolders: [...s.commandFolders, folder] }));
+        set((s) => ({
+          commandFolders: [...s.commandFolders, folder],
+          lastLocalMutationAt: Date.now(),
+        }));
         return folder;
       },
 
@@ -542,6 +582,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
           commandFolders: s.commandFolders.map((f) =>
             f.id === id ? { ...f, name: trimmed } : f,
           ),
+          lastLocalMutationAt: Date.now(),
         }));
       },
 
@@ -551,6 +592,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
           savedCommands: s.savedCommands.map((cmd) =>
             cmd.folderId === id ? { ...cmd, folderId: null } : cmd,
           ),
+          lastLocalMutationAt: Date.now(),
         })),
 
       saveCommand: (title, folderId = null) => {
@@ -568,7 +610,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
           folderId: folderId ?? null,
           createdAt: Date.now(),
         };
-        set({ savedCommands: [entry, ...savedCommands] });
+        set({ savedCommands: [entry, ...savedCommands], lastLocalMutationAt: Date.now() });
       },
 
       updateSavedCommand: (id, patch) =>
@@ -584,11 +626,13 @@ export const useWorkbenchStore = create<WorkbenchState>()(
                 }
               : cmd,
           ),
+          lastLocalMutationAt: Date.now(),
         })),
 
       deleteSavedCommand: (id) =>
         set((s) => ({
           savedCommands: s.savedCommands.filter((item) => item.id !== id),
+          lastLocalMutationAt: Date.now(),
         })),
 
       loadSavedCommand: (cmd) =>
@@ -611,7 +655,10 @@ export const useWorkbenchStore = create<WorkbenchState>()(
           name: trimmed,
           createdAt: Date.now(),
         };
-        set((s) => ({ bookmarkFolders: [...s.bookmarkFolders, folder] }));
+        set((s) => ({
+          bookmarkFolders: [...s.bookmarkFolders, folder],
+          lastLocalMutationAt: Date.now(),
+        }));
         return folder;
       },
 
@@ -622,6 +669,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
           bookmarkFolders: s.bookmarkFolders.map((f) =>
             f.id === id ? { ...f, name: trimmed } : f,
           ),
+          lastLocalMutationAt: Date.now(),
         }));
       },
 
@@ -631,13 +679,17 @@ export const useWorkbenchStore = create<WorkbenchState>()(
           bookmarks: s.bookmarks.map((item) =>
             item.folderId === id ? { ...item, folderId: null } : item,
           ),
+          lastLocalMutationAt: Date.now(),
         })),
 
       toggleBookmark: (item) =>
         set((s) => {
           const exists = s.bookmarks.some((b) => b.id === item.id);
           if (exists) {
-            return { bookmarks: s.bookmarks.filter((b) => b.id !== item.id) };
+            return {
+              bookmarks: s.bookmarks.filter((b) => b.id !== item.id),
+              lastLocalMutationAt: Date.now(),
+            };
           }
           return {
             bookmarks: [
@@ -650,6 +702,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
               },
               ...s.bookmarks,
             ],
+            lastLocalMutationAt: Date.now(),
           };
         }),
 
@@ -669,6 +722,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
                     }
                   : b,
               ),
+              lastLocalMutationAt: Date.now(),
             };
           }
           return {
@@ -682,6 +736,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
               },
               ...s.bookmarks,
             ],
+            lastLocalMutationAt: Date.now(),
           };
         }),
 
@@ -697,11 +752,13 @@ export const useWorkbenchStore = create<WorkbenchState>()(
                 }
               : b,
           ),
+          lastLocalMutationAt: Date.now(),
         })),
 
       removeBookmark: (id) =>
         set((s) => ({
           bookmarks: s.bookmarks.filter((b) => b.id !== id),
+          lastLocalMutationAt: Date.now(),
         })),
 
       exportBackupData: () => {
@@ -714,6 +771,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
           presetOverrides,
         } = get();
         return {
+          schemaVersion: 1,
           version: 1,
           exportedAt: new Date().toISOString(),
           commandFolders,
@@ -758,6 +816,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
           bookmarks: [...newBookmarks, ...state.bookmarks],
           hiddenPresetIds: mergedHiddenPresets,
           presetOverrides: mergedPresetOverrides,
+          lastLocalMutationAt: Date.now(),
         });
 
         return {
@@ -768,6 +827,142 @@ export const useWorkbenchStore = create<WorkbenchState>()(
       },
 
       markBackupExported: () => set({ lastBackupAt: Date.now() }),
+
+      setAutoSyncEnabled: (autoSyncEnabled) =>
+        set({
+          autoSyncEnabled,
+          syncError: null,
+        }),
+
+      clearSyncFeedback: () =>
+        set({
+          syncStatus: 'idle',
+          syncError: null,
+        }),
+
+      discoverCloudSyncGist: async () => {
+        const token = get().githubToken.trim();
+        if (!token) return false;
+        try {
+          const found = await findSyncGist(token);
+          if (found) {
+            set({
+              syncGistId: found.id,
+              cloudBackupDetected: true,
+            });
+            return true;
+          }
+          return false;
+        } catch {
+          // Silent on auto-discovery (e.g., user token may be read-only without Gists scope)
+          return false;
+        }
+      },
+
+      pushToCloudSync: async () => {
+        const state = get();
+        const token = state.githubToken.trim();
+        if (!token) return false;
+
+        set({ syncStatus: 'syncing', syncError: null });
+
+        try {
+          let targetGistId = state.syncGistId;
+          if (!targetGistId) {
+            const existing = await findSyncGist(token);
+            if (existing) {
+              targetGistId = existing.id;
+            }
+          }
+
+          const payload = get().exportBackupData();
+          const result = await upsertSyncGist(
+            token,
+            JSON.stringify(payload, null, 2),
+            targetGistId,
+          );
+
+          set({
+            syncGistId: result.id,
+            lastSyncedAt: Date.now(),
+            syncStatus: 'success',
+            syncError: null,
+            cloudBackupDetected: false,
+          });
+          return true;
+        } catch (err) {
+          const code: GistSyncErrorCode =
+            err instanceof GistSyncError ? err.code : 'GIST_API_ERROR';
+          set({
+            syncStatus: 'error',
+            syncError: code,
+          });
+          return false;
+        }
+      },
+
+      pullFromCloudSync: async () => {
+        const state = get();
+        const token = state.githubToken.trim();
+        if (!token) return false;
+
+        set({ syncStatus: 'syncing', syncError: null });
+
+        try {
+          let targetGistId = state.syncGistId;
+          if (!targetGistId) {
+            const existing = await findSyncGist(token);
+            if (!existing) {
+              set({
+                syncStatus: 'error',
+                syncError: 'GIST_NOT_FOUND',
+              });
+              return false;
+            }
+            targetGistId = existing.id;
+          }
+
+          const gist = await getSyncGist(token, targetGistId);
+          let parsed: unknown;
+          try {
+            parsed = JSON.parse(gist.content);
+          } catch {
+            throw new GistSyncError('GIST_INVALID_DATA', 422, 'Corrupted cloud sync data');
+          }
+
+          const validated = validateBackupPayload(parsed);
+          if (!validated) {
+            throw new GistSyncError('GIST_INVALID_DATA', 422, 'Unsupported cloud sync schema');
+          }
+
+          // Replace synced collections without touching githubToken, githubUser, syncGistId, autoSyncEnabled, lastBackupAt, or lastLocalMutationAt
+          set({
+            commandFolders: validated.commandFolders,
+            savedCommands: validated.savedCommands,
+            bookmarkFolders: validated.bookmarkFolders,
+            bookmarks: validated.bookmarks,
+            hiddenPresetIds: validated.hiddenPresetIds ?? [],
+            presetOverrides: validated.presetOverrides ?? {},
+            syncGistId: gist.id,
+            lastSyncedAt: Date.now(),
+            syncStatus: 'success',
+            syncError: null,
+            cloudBackupDetected: false,
+          });
+          return true;
+        } catch (err) {
+          const code: GistSyncErrorCode =
+            err instanceof GistSyncError ? err.code : 'GIST_API_ERROR';
+          if (code === 'GIST_NOT_FOUND') {
+            set({ syncGistId: null });
+          }
+          set({
+            syncStatus: 'error',
+            syncError: code,
+          });
+          return false;
+        }
+      },
     }),
     {
       name: 'octoprism-workbench-v1',
@@ -784,6 +979,9 @@ export const useWorkbenchStore = create<WorkbenchState>()(
         hiddenPresetIds: state.hiddenPresetIds,
         presetOverrides: state.presetOverrides,
         lastBackupAt: state.lastBackupAt,
+        syncGistId: state.syncGistId,
+        autoSyncEnabled: state.autoSyncEnabled,
+        lastSyncedAt: state.lastSyncedAt,
       }),
       merge: (persistedState, currentState) => {
         const persisted = (persistedState ?? {}) as Partial<WorkbenchState> & {

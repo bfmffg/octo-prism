@@ -376,3 +376,271 @@ export async function fetchAuthenticatedUser(
     html_url: data.html_url ?? `https://github.com/${data.login}`,
   };
 }
+
+export const SYNC_GIST_FILENAME = 'octoprism-sync-data.json';
+const SYNC_GIST_DESCRIPTION = 'OctoPrism Workbench Sync Data';
+
+export type GistSyncErrorCode =
+  | 'GIST_PERMISSION_DENIED'
+  | 'GIST_AUTH_FAILED'
+  | 'GIST_NOT_FOUND'
+  | 'GIST_INVALID_DATA'
+  | 'GIST_API_ERROR';
+
+export class GistSyncError extends Error {
+  code: GistSyncErrorCode;
+  status: number;
+
+  constructor(code: GistSyncErrorCode, status: number, message: string) {
+    super(message);
+    this.name = 'GistSyncError';
+    this.code = code;
+    this.status = status;
+  }
+}
+
+export interface SyncGistMeta {
+  id: string;
+  html_url: string;
+  updated_at: string;
+}
+
+export interface SyncGistWithContent extends SyncGistMeta {
+  content: string;
+}
+
+function buildGistHeaders(token: string, jsonBody = false): Record<string, string> {
+  const headers: Record<string, string> = {
+    Accept: 'application/vnd.github+json',
+    Authorization: `Bearer ${token.trim()}`,
+  };
+  if (jsonBody) {
+    headers['Content-Type'] = 'application/json';
+  }
+  return headers;
+}
+
+async function readErrorMessage(response: Response): Promise<string> {
+  try {
+    const body = (await response.json()) as { message?: string };
+    if (body?.message) return body.message;
+  } catch {
+    // ignore json parse errors
+  }
+  return `GitHub Gist API error (${response.status})`;
+}
+
+/**
+ * Searches the authenticated user's gists for a private OctoPrism sync gist.
+ */
+export async function findSyncGist(token: string): Promise<SyncGistMeta | null> {
+  const cleaned = token.trim();
+  if (!cleaned) {
+    throw new GistSyncError('GIST_AUTH_FAILED', 401, 'Missing GitHub token');
+  }
+
+  const response = await fetch('https://api.github.com/gists?per_page=100', {
+    method: 'GET',
+    headers: buildGistHeaders(cleaned),
+  });
+
+  if (!response.ok) {
+    const msg = await readErrorMessage(response);
+    if (response.status === 401) {
+      throw new GistSyncError('GIST_AUTH_FAILED', 401, msg);
+    }
+    if (response.status === 403) {
+      throw new GistSyncError('GIST_PERMISSION_DENIED', 403, msg);
+    }
+    throw new GistSyncError('GIST_API_ERROR', response.status, msg);
+  }
+
+  const list = (await response.json()) as Array<{
+    id: string;
+    public: boolean;
+    html_url: string;
+    updated_at: string;
+    files?: Record<string, { filename?: string }>;
+  }>;
+
+  const matched = list.find(
+    (gist) =>
+      !gist.public &&
+      Boolean(gist.files && Object.prototype.hasOwnProperty.call(gist.files, SYNC_GIST_FILENAME)),
+  );
+
+  if (!matched) return null;
+
+  return {
+    id: matched.id,
+    html_url: matched.html_url,
+    updated_at: matched.updated_at,
+  };
+}
+
+/**
+ * Fetches the latest content of a specific OctoPrism sync gist.
+ */
+export async function getSyncGist(
+  token: string,
+  gistId: string,
+): Promise<SyncGistWithContent> {
+  const cleaned = token.trim();
+  if (!cleaned) {
+    throw new GistSyncError('GIST_AUTH_FAILED', 401, 'Missing GitHub token');
+  }
+
+  const response = await fetch(`https://api.github.com/gists/${encodeURIComponent(gistId)}`, {
+    method: 'GET',
+    headers: buildGistHeaders(cleaned),
+  });
+
+  if (!response.ok) {
+    const msg = await readErrorMessage(response);
+    if (response.status === 401) {
+      throw new GistSyncError('GIST_AUTH_FAILED', 401, msg);
+    }
+    if (response.status === 403) {
+      throw new GistSyncError('GIST_PERMISSION_DENIED', 403, msg);
+    }
+    if (response.status === 404) {
+      throw new GistSyncError('GIST_NOT_FOUND', 404, msg);
+    }
+    throw new GistSyncError('GIST_API_ERROR', response.status, msg);
+  }
+
+  const data = (await response.json()) as {
+    id: string;
+    html_url: string;
+    updated_at: string;
+    files?: Record<
+      string,
+      { content?: string; truncated?: boolean; raw_url?: string }
+    >;
+  };
+
+  const file = data.files?.[SYNC_GIST_FILENAME];
+  if (!file) {
+    throw new GistSyncError('GIST_INVALID_DATA', 422, 'Sync file missing in gist');
+  }
+
+  let content = file.content ?? '';
+  if (file.truncated && file.raw_url) {
+    const rawResp = await fetch(file.raw_url);
+    if (!rawResp.ok) {
+      throw new GistSyncError('GIST_API_ERROR', rawResp.status, 'Failed to fetch truncated gist');
+    }
+    content = await rawResp.text();
+  }
+
+  return {
+    id: data.id,
+    html_url: data.html_url,
+    updated_at: data.updated_at,
+    content,
+  };
+}
+
+async function createPrivateSyncGist(
+  token: string,
+  serializedContent: string,
+): Promise<SyncGistMeta> {
+  const response = await fetch('https://api.github.com/gists', {
+    method: 'POST',
+    headers: buildGistHeaders(token, true),
+    body: JSON.stringify({
+      description: SYNC_GIST_DESCRIPTION,
+      public: false,
+      files: {
+        [SYNC_GIST_FILENAME]: {
+          content: serializedContent,
+        },
+      },
+    }),
+  });
+
+  if (!response.ok) {
+    const msg = await readErrorMessage(response);
+    if (response.status === 401) {
+      throw new GistSyncError('GIST_AUTH_FAILED', 401, msg);
+    }
+    // Fine-grained PATs without Gists write scope return 403 or 404 on POST /gists
+    if (response.status === 403 || response.status === 404) {
+      throw new GistSyncError('GIST_PERMISSION_DENIED', response.status, msg);
+    }
+    throw new GistSyncError('GIST_API_ERROR', response.status, msg);
+  }
+
+  const data = (await response.json()) as {
+    id: string;
+    html_url: string;
+    updated_at: string;
+  };
+
+  return {
+    id: data.id,
+    html_url: data.html_url,
+    updated_at: data.updated_at,
+  };
+}
+
+/**
+ * Creates or updates the private OctoPrism sync gist.
+ * If updating an existing gistId returns 404 (e.g. deleted on GitHub),
+ * automatically falls back to creating a fresh private gist.
+ */
+export async function upsertSyncGist(
+  token: string,
+  serializedContent: string,
+  gistId?: string | null,
+): Promise<SyncGistMeta> {
+  const cleaned = token.trim();
+  if (!cleaned) {
+    throw new GistSyncError('GIST_AUTH_FAILED', 401, 'Missing GitHub token');
+  }
+
+  if (!gistId) {
+    return createPrivateSyncGist(cleaned, serializedContent);
+  }
+
+  const response = await fetch(`https://api.github.com/gists/${encodeURIComponent(gistId)}`, {
+    method: 'PATCH',
+    headers: buildGistHeaders(cleaned, true),
+    body: JSON.stringify({
+      description: SYNC_GIST_DESCRIPTION,
+      files: {
+        [SYNC_GIST_FILENAME]: {
+          content: serializedContent,
+        },
+      },
+    }),
+  });
+
+  if (response.status === 404) {
+    // Gist was deleted manually on GitHub (or token lacks permission, caught inside createPrivateSyncGist)
+    return createPrivateSyncGist(cleaned, serializedContent);
+  }
+
+  if (!response.ok) {
+    const msg = await readErrorMessage(response);
+    if (response.status === 401) {
+      throw new GistSyncError('GIST_AUTH_FAILED', 401, msg);
+    }
+    if (response.status === 403) {
+      throw new GistSyncError('GIST_PERMISSION_DENIED', 403, msg);
+    }
+    throw new GistSyncError('GIST_API_ERROR', response.status, msg);
+  }
+
+  const data = (await response.json()) as {
+    id: string;
+    html_url: string;
+    updated_at: string;
+  };
+
+  return {
+    id: data.id,
+    html_url: data.html_url,
+    updated_at: data.updated_at,
+  };
+}
