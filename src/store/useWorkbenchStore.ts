@@ -84,6 +84,7 @@ interface WorkbenchState {
   bookmarks: BookmarkedItem[];
   hiddenPresetIds: string[];
   presetOverrides: Record<string, PresetOverride>;
+  lastBackupAt: number | null;
 
   // Active workbench session state
   activeView: WorkbenchView;
@@ -146,9 +147,10 @@ interface WorkbenchState {
   ) => void;
   removeBookmark: (id: string) => void;
 
-  // Backup export & import (strictly excludes githubToken)
+  // Backup export & import (strictly excludes githubToken & githubUser)
   exportBackupData: () => OctoPrismBackupPayload;
   importBackupData: (payload: OctoPrismBackupPayload) => ImportResultSummary;
+  markBackupExported: () => void;
 }
 
 const DEFAULT_PRESET = getDefaultPreset();
@@ -326,6 +328,21 @@ export function validateBackupPayload(raw: unknown): OctoPrismBackupPayload | nu
   };
 }
 
+const BACKUP_REMINDER_THRESHOLD = 5;
+const BACKUP_REMINDER_INTERVAL_MS = 30 * 24 * 60 * 60 * 1000;
+
+export function shouldRemindBackup(
+  savedCommandsCount: number,
+  bookmarksCount: number,
+  lastBackupAt: number | null,
+): boolean {
+  if (savedCommandsCount + bookmarksCount < BACKUP_REMINDER_THRESHOLD) {
+    return false;
+  }
+  if (lastBackupAt === null) return true;
+  return Date.now() - lastBackupAt > BACKUP_REMINDER_INTERVAL_MS;
+}
+
 export const useWorkbenchStore = create<WorkbenchState>()(
   persist(
     (set, get) => ({
@@ -340,6 +357,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
       bookmarks: [],
       hiddenPresetIds: [],
       presetOverrides: {},
+      lastBackupAt: null,
 
       activeView: 'search',
       activePresetId: DEFAULT_PRESET.id,
@@ -748,6 +766,8 @@ export const useWorkbenchStore = create<WorkbenchState>()(
           foldersAdded: newCmdFolders.length + newBmFolders.length,
         };
       },
+
+      markBackupExported: () => set({ lastBackupAt: Date.now() }),
     }),
     {
       name: 'octoprism-workbench-v1',
@@ -763,6 +783,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
         bookmarks: state.bookmarks,
         hiddenPresetIds: state.hiddenPresetIds,
         presetOverrides: state.presetOverrides,
+        lastBackupAt: state.lastBackupAt,
       }),
       merge: (persistedState, currentState) => {
         const persisted = (persistedState ?? {}) as Partial<WorkbenchState> & {

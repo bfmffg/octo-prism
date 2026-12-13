@@ -35,6 +35,7 @@ import {
   GitHubApiError,
 } from '@/lib/github-api';
 import {
+  shouldRemindBackup,
   useWorkbenchStore,
   validateBackupPayload,
 } from '@/store/useWorkbenchStore';
@@ -59,6 +60,19 @@ export function SettingsModal() {
   const rateLimit = useWorkbenchStore((s) => s.rateLimit);
   const exportBackupData = useWorkbenchStore((s) => s.exportBackupData);
   const importBackupData = useWorkbenchStore((s) => s.importBackupData);
+  const markBackupExported = useWorkbenchStore((s) => s.markBackupExported);
+  const lastBackupAt = useWorkbenchStore((s) => s.lastBackupAt);
+  const savedCommandsCount = useWorkbenchStore((s) => s.savedCommands.length);
+  const bookmarksCount = useWorkbenchStore((s) => s.bookmarks.length);
+
+  const remindBackup = shouldRemindBackup(
+    savedCommandsCount,
+    bookmarksCount,
+    lastBackupAt,
+  );
+  const lastBackupDateStr = lastBackupAt
+    ? new Date(lastBackupAt).toISOString().slice(0, 10)
+    : null;
 
   const [tokenInput, setTokenInput] = useState(githubToken);
   const [showToken, setShowToken] = useState(false);
@@ -145,6 +159,7 @@ export function SettingsModal() {
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
+    markBackupExported();
     setDataFeedback({ type: 'success', message: t('settings.exportSuccess') });
   };
 
@@ -426,6 +441,24 @@ export function SettingsModal() {
             <p className="text-[11.5px] leading-relaxed text-muted-foreground">
               {t('settings.dataHint')}
             </p>
+
+            {(remindBackup || lastBackupDateStr) && (
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px]">
+                {remindBackup ? (
+                  <span className="inline-flex items-center gap-1.5 text-amber-600 dark:text-amber-400">
+                    <span className="size-1.5 shrink-0 rounded-full bg-amber-500" />
+                    {t('settings.backupReminderHint')}
+                  </span>
+                ) : (
+                  <span />
+                )}
+                {lastBackupDateStr && (
+                  <span className="font-mono text-muted-foreground/80">
+                    {t('settings.lastBackupDate', { date: lastBackupDateStr })}
+                  </span>
+                )}
+              </div>
+            )}
 
             {dataFeedback && (
               <p

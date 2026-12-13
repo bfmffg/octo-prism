@@ -33,7 +33,10 @@ import { Input } from '@/components/ui/input';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { PRESET_SCENARIOS, type PresetScenario } from '@/features/presets/presets';
 import { formatResetCountdown } from '@/lib/date';
-import { useWorkbenchStore } from '@/store/useWorkbenchStore';
+import {
+  shouldRemindBackup,
+  useWorkbenchStore,
+} from '@/store/useWorkbenchStore';
 
 const PRESET_ICON_MAP: Record<PresetScenario['icon'], typeof Flame> = {
   flame: Flame,
@@ -56,6 +59,12 @@ export function Sidebar() {
   const resetDefaultPresets = useWorkbenchStore((s) => s.resetDefaultPresets);
   const savedCommandsCount = useWorkbenchStore((s) => s.savedCommands.length);
   const bookmarksCount = useWorkbenchStore((s) => s.bookmarks.length);
+  const lastBackupAt = useWorkbenchStore((s) => s.lastBackupAt);
+  const remindBackup = shouldRemindBackup(
+    savedCommandsCount,
+    bookmarksCount,
+    lastBackupAt,
+  );
   const rateLimit = useWorkbenchStore((s) => s.rateLimit);
   const githubToken = useWorkbenchStore((s) => s.githubToken);
   const githubUser = useWorkbenchStore((s) => s.githubUser);
@@ -445,18 +454,32 @@ export function Sidebar() {
                     variant="ghost"
                     size={sidebarCollapsed ? 'icon-sm' : 'sm'}
                     onClick={() => setSettingsOpen(true)}
+                    title={
+                      remindBackup
+                        ? t('sidebar.backupReminderTooltip')
+                        : t('sidebar.settings')
+                    }
                     className={cn(
                       'text-muted-foreground hover:text-foreground',
                       !sidebarCollapsed && 'h-7 gap-1.5 px-2 text-xs',
                     )}
                   >
-                    <Settings className="size-3.5" />
+                    <span className="relative inline-flex">
+                      <Settings className="size-3.5" />
+                      {remindBackup && (
+                        <span className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-amber-500" />
+                      )}
+                    </span>
                     {!sidebarCollapsed && <span>{t('sidebar.settings')}</span>}
                   </Button>
                 }
               />
-              {sidebarCollapsed && (
-                <TooltipContent side="right">{t('sidebar.settings')}</TooltipContent>
+              {(sidebarCollapsed || remindBackup) && (
+                <TooltipContent side={sidebarCollapsed ? 'right' : 'top'}>
+                  {remindBackup
+                    ? t('sidebar.backupReminderTooltip')
+                    : t('sidebar.settings')}
+                </TooltipContent>
               )}
             </Tooltip>
           </div>
