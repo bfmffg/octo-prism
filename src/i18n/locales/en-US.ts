@@ -225,13 +225,13 @@ export const enUS = {
     rateLimitRemaining: '{{remaining}} / {{limit}} remaining',
     dataSection: 'Data Backup & Migration',
     dataHint:
-      'Export or import your saved commands, bookmarks, folders, and notes. For security, your GitHub Token and account info are never included in exported files.',
-    exportJson: 'Export JSON',
-    importJson: 'Import JSON',
-    exportSuccess: 'Backup exported (Token excluded)',
+      'Export or import your saved commands, bookmarks, folders, preset customizations, and notes. For security, your GitHub Token and account info are never included in backup files.',
+    exportJson: 'Export Backup',
+    importJson: 'Import Backup',
+    exportSuccess: 'Backup file exported (Token excluded)',
     importSuccess: 'Imported {{commands}} commands, {{bookmarks}} bookmarks, {{folders}} folders',
     importNoNew: 'Valid backup file — all items already exist locally',
-    importErrorInvalid: 'Import failed: invalid JSON or unsupported OctoPrism backup schema',
+    importErrorInvalid: 'Invalid backup file. Please select a backup file exported from OctoPrism.',
   },
   cmdk: {
     placeholder: 'Jump to a preset, saved command, or action...',

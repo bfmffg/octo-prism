@@ -225,13 +225,13 @@ export const zhCN = {
     rateLimitRemaining: '剩余 {{remaining}} / {{limit}} 次',
     dataSection: '数据备份与迁移',
     dataHint:
-      '导出或导入我的命令库、收藏夹、自定义文件夹与私人备注。出于安全考虑，备份文件默认不包含 GitHub Token 与账号信息。',
-    exportJson: '导出 JSON',
-    importJson: '导入 JSON',
+      '导出或导入我的命令库、收藏夹、自定义文件夹、预设修改与私人备注。出于安全考虑，备份文件默认不包含 GitHub Token 与账号信息。',
+    exportJson: '导出备份',
+    importJson: '导入备份',
     exportSuccess: '备份文件已导出（不含 Token）',
     importSuccess: '导入成功：新增 {{commands}} 条命令、{{bookmarks}} 条收藏、{{folders}} 个文件夹',
-    importNoNew: '文件校验通过，但所有条目均已存在',
-    importErrorInvalid: '导入失败：JSON 格式不正确或不符合 OctoPrism 备份结构',
+    importNoNew: '备份文件校验通过，但所有条目均已存在',
+    importErrorInvalid: '备份文件格式无效，请选择由 OctoPrism 导出的备份文件',
   },
   cmdk: {
     placeholder: '快速跳转预设场景、已保存命令或切换主题...',
