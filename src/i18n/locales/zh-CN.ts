@@ -86,21 +86,13 @@ export const zhCN = {
     activeCount: '{{count}} 项筛选',
   },
   presets: {
-    darkHorse: {
-      title: '黑马新项目',
+    trendingNew: {
+      title: '热门新项目',
       desc: '近 30 天新建、Star > 200',
     },
     goodFirstIssue: {
       title: '优质练手 Issue',
       desc: 'good first issue 且未关联 PR',
-    },
-    bountyHunt: {
-      title: '开源悬赏捡漏',
-      desc: '近 30 天无人认领的 bounty Issue',
-    },
-    hotTsPython: {
-      title: '热门 TS / Python 轮子',
-      desc: '近 90 天活跃的高星工具库',
     },
     activeDevs: {
       title: '活跃开发者发现',

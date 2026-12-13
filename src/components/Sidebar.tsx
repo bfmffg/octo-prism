@@ -2,10 +2,8 @@ import { useTranslation } from 'react-i18next';
 import {
   Bookmark,
   BookmarkCheck,
-  Coins,
   Flame,
   Languages,
-  Layers,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
@@ -27,8 +25,6 @@ import { useWorkbenchStore } from '@/store/useWorkbenchStore';
 const PRESET_ICON_MAP: Record<PresetScenario['icon'], typeof Flame> = {
   flame: Flame,
   sparkles: Sparkles,
-  coins: Coins,
-  layers: Layers,
   users: Users,
 };
 

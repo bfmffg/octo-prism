@@ -86,21 +86,13 @@ export const enUS = {
     activeCount: '{{count}} active',
   },
   presets: {
-    darkHorse: {
-      title: 'Dark Horse Repos',
+    trendingNew: {
+      title: 'Trending New Repos',
       desc: 'Created in last 30d, Stars > 200',
     },
     goodFirstIssue: {
       title: 'Good First Issues',
       desc: 'good first issue with no linked PR',
-    },
-    bountyHunt: {
-      title: 'Open Bounty Hunt',
-      desc: 'Unassigned bounty issues in last 30d',
-    },
-    hotTsPython: {
-      title: 'Hot TS / Python Tools',
-      desc: 'Active high-star repos in last 90d',
     },
     activeDevs: {
       title: 'Active Developers',

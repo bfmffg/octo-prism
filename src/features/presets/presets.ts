@@ -6,7 +6,7 @@ export interface PresetScenario {
   titleKey: string;
   descKey: string;
   dimension: SearchDimension;
-  icon: 'flame' | 'sparkles' | 'coins' | 'layers' | 'users';
+  icon: 'flame' | 'sparkles' | 'users';
   sort: string;
   order: 'desc' | 'asc';
   buildQuery: () => string;
@@ -14,9 +14,9 @@ export interface PresetScenario {
 
 export const PRESET_SCENARIOS: PresetScenario[] = [
   {
-    id: 'dark-horse',
-    titleKey: 'presets.darkHorse.title',
-    descKey: 'presets.darkHorse.desc',
+    id: 'trending-new',
+    titleKey: 'presets.trendingNew.title',
+    descKey: 'presets.trendingNew.desc',
     dimension: 'repositories',
     icon: 'flame',
     sort: 'stars',
@@ -33,28 +33,6 @@ export const PRESET_SCENARIOS: PresetScenario[] = [
     order: 'desc',
     buildQuery: () =>
       `is:issue is:open label:"good first issue" -linked:pr no:assignee created:>${getRelativeDateISO(30)}`,
-  },
-  {
-    id: 'bounty-hunt',
-    titleKey: 'presets.bountyHunt.title',
-    descKey: 'presets.bountyHunt.desc',
-    dimension: 'issues',
-    icon: 'coins',
-    sort: 'created',
-    order: 'desc',
-    buildQuery: () =>
-      `is:issue is:open no:assignee -linked:pr label:bounty created:>${getRelativeDateISO(30)}`,
-  },
-  {
-    id: 'hot-ts-python',
-    titleKey: 'presets.hotTsPython.title',
-    descKey: 'presets.hotTsPython.desc',
-    dimension: 'repositories',
-    icon: 'layers',
-    sort: 'stars',
-    order: 'desc',
-    buildQuery: () =>
-      `language:TypeScript language:Python stars:>1000 pushed:>${getRelativeDateISO(90)} archived:false`,
   },
   {
     id: 'active-devs',
