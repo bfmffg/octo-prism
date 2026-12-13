@@ -1,6 +1,10 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import type { RateLimitInfo, SearchDimension } from '@/lib/github-api';
+import type {
+  GitHubAuthenticatedUser,
+  RateLimitInfo,
+  SearchDimension,
+} from '@/lib/github-api';
 import { getDefaultPreset, type PresetScenario } from '@/features/presets/presets';
 
 export type AppTheme = 'dark' | 'light';
@@ -59,6 +63,7 @@ interface WorkbenchState {
   theme: AppTheme;
   language: AppLanguage;
   githubToken: string;
+  githubUser: GitHubAuthenticatedUser | null;
   sidebarCollapsed: boolean;
   commandFolders: CollectionFolder[];
   savedCommands: SavedCommand[];
@@ -84,6 +89,8 @@ interface WorkbenchState {
   setLanguage: (language: AppLanguage) => void;
   toggleLanguage: () => void;
   setGithubToken: (token: string) => void;
+  setGithubAuth: (token: string, user: GitHubAuthenticatedUser | null) => void;
+  clearGithubAuth: () => void;
   setSidebarCollapsed: (collapsed: boolean) => void;
   toggleSidebar: () => void;
   setActiveView: (view: WorkbenchView) => void;
@@ -271,6 +278,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
       theme: 'dark',
       language: 'zh-CN',
       githubToken: '',
+      githubUser: null,
       sidebarCollapsed: false,
       commandFolders: [],
       savedCommands: [],
@@ -294,7 +302,23 @@ export const useWorkbenchStore = create<WorkbenchState>()(
       setLanguage: (language) => set({ language }),
       toggleLanguage: () =>
         set((s) => ({ language: s.language === 'zh-CN' ? 'en-US' : 'zh-CN' })),
-      setGithubToken: (githubToken) => set({ githubToken: githubToken.trim() }),
+      setGithubToken: (githubToken) => {
+        const cleaned = githubToken.trim();
+        set((s) => ({
+          githubToken: cleaned,
+          githubUser: cleaned ? s.githubUser : null,
+        }));
+      },
+      setGithubAuth: (token, user) =>
+        set({
+          githubToken: token.trim(),
+          githubUser: user,
+        }),
+      clearGithubAuth: () =>
+        set({
+          githubToken: '',
+          githubUser: null,
+        }),
       setSidebarCollapsed: (sidebarCollapsed) => set({ sidebarCollapsed }),
       toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
       setActiveView: (activeView) => set({ activeView }),
@@ -577,6 +601,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
         theme: state.theme,
         language: state.language,
         githubToken: state.githubToken,
+        githubUser: state.githubUser,
         sidebarCollapsed: state.sidebarCollapsed,
         commandFolders: state.commandFolders,
         savedCommands: state.savedCommands,

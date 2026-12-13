@@ -40,6 +40,7 @@ export function Sidebar() {
   const bookmarksCount = useWorkbenchStore((s) => s.bookmarks.length);
   const rateLimit = useWorkbenchStore((s) => s.rateLimit);
   const githubToken = useWorkbenchStore((s) => s.githubToken);
+  const githubUser = useWorkbenchStore((s) => s.githubUser);
   const theme = useWorkbenchStore((s) => s.theme);
   const toggleTheme = useWorkbenchStore((s) => s.toggleTheme);
   const language = useWorkbenchStore((s) => s.language);
@@ -215,8 +216,43 @@ export function Sidebar() {
         </div>
       </div>
 
-      {/* Bottom Footer: Rate Limit + Theme/Lang/Settings */}
+      {/* Bottom Footer: Connected User + Rate Limit + Theme/Lang/Settings */}
       <div className="border-t border-border/60 p-2 space-y-2">
+        {/* Compact Connected GitHub User */}
+        {isAuthed && githubUser && (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <button
+                  type="button"
+                  onClick={() => setSettingsOpen(true)}
+                  className={cn(
+                    'flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-muted/60',
+                    sidebarCollapsed && 'justify-center px-0',
+                  )}
+                >
+                  <div className="relative shrink-0">
+                    <img
+                      src={githubUser.avatar_url}
+                      alt={githubUser.login}
+                      className="size-5 rounded-full border border-border/60"
+                    />
+                    <span className="absolute -right-0.5 -bottom-0.5 size-2 rounded-full border border-sidebar bg-emerald-500" />
+                  </div>
+                  {!sidebarCollapsed && (
+                    <span className="truncate font-mono text-xs text-foreground/90">
+                      @{githubUser.login}
+                    </span>
+                  )}
+                </button>
+              }
+            />
+            <TooltipContent side="right">
+              @{githubUser.login} · {t('settings.connectedBadge')}
+            </TooltipContent>
+          </Tooltip>
+        )}
+
         {/* Minimalist Rate Limit Badge */}
         <Tooltip>
           <TooltipTrigger

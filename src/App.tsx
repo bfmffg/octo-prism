@@ -16,7 +16,10 @@ import {
   SearchResults,
   useGitHubSearchQuery,
 } from '@/features/results/SearchResults';
-import type { SearchDimension } from '@/lib/github-api';
+import {
+  fetchAuthenticatedUser,
+  type SearchDimension,
+} from '@/lib/github-api';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
 
 const DIMENSIONS: {
@@ -38,8 +41,29 @@ export default function App() {
   const dimension = useWorkbenchStore((s) => s.dimension);
   const setDimension = useWorkbenchStore((s) => s.setDimension);
   const githubToken = useWorkbenchStore((s) => s.githubToken);
+  const githubUser = useWorkbenchStore((s) => s.githubUser);
+  const setGithubAuth = useWorkbenchStore((s) => s.setGithubAuth);
 
   const queryResult = useGitHubSearchQuery();
+
+  // Hydrate githubUser profile if a legacy persisted token exists without cached user info
+  useEffect(() => {
+    const cleaned = githubToken.trim();
+    if (!cleaned || githubUser) return;
+    let cancelled = false;
+    void fetchAuthenticatedUser(cleaned)
+      .then((user) => {
+        if (!cancelled) {
+          setGithubAuth(cleaned, user);
+        }
+      })
+      .catch(() => {
+        // leave error handling to search queries / settings modal
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [githubToken, githubUser, setGithubAuth]);
 
   // Sync theme to document root
   useEffect(() => {

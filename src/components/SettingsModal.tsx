@@ -4,11 +4,15 @@ import { useTranslation } from 'react-i18next';
 import {
   AlertCircle,
   Check,
+  ChevronDown,
+  ChevronUp,
   Download,
   ExternalLink,
   Eye,
   EyeOff,
   KeyRound,
+  Loader2,
+  LogOut,
   Moon,
   Sun,
   Upload,
@@ -25,11 +29,18 @@ import {
 import { Input } from '@/components/ui/input';
 import { Separator } from '@/components/ui/separator';
 import { formatResetCountdown } from '@/lib/date';
-import { fetchSearchRateLimit, GitHubApiError } from '@/lib/github-api';
+import {
+  fetchAuthenticatedUser,
+  fetchSearchRateLimit,
+  GitHubApiError,
+} from '@/lib/github-api';
 import {
   useWorkbenchStore,
   validateBackupPayload,
 } from '@/store/useWorkbenchStore';
+
+const GITHUB_TOKEN_CREATE_URL =
+  'https://github.com/settings/personal-access-tokens/new?name=OctoPrism&description=Read-only+token+for+OctoPrism';
 
 export function SettingsModal() {
   const { t } = useTranslation();
@@ -37,7 +48,9 @@ export function SettingsModal() {
   const settingsOpen = useWorkbenchStore((s) => s.settingsOpen);
   const setSettingsOpen = useWorkbenchStore((s) => s.setSettingsOpen);
   const githubToken = useWorkbenchStore((s) => s.githubToken);
-  const setGithubToken = useWorkbenchStore((s) => s.setGithubToken);
+  const githubUser = useWorkbenchStore((s) => s.githubUser);
+  const setGithubAuth = useWorkbenchStore((s) => s.setGithubAuth);
+  const clearGithubAuth = useWorkbenchStore((s) => s.clearGithubAuth);
   const setRateLimit = useWorkbenchStore((s) => s.setRateLimit);
   const theme = useWorkbenchStore((s) => s.theme);
   const setTheme = useWorkbenchStore((s) => s.setTheme);
@@ -49,9 +62,12 @@ export function SettingsModal() {
 
   const [tokenInput, setTokenInput] = useState(githubToken);
   const [showToken, setShowToken] = useState(false);
-  const [tokenFeedback, setTokenFeedback] = useState<
-    'saved' | 'invalid' | 'cleared' | null
-  >(null);
+  const [verifying, setVerifying] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(true);
+  const [tokenFeedback, setTokenFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
   const [dataFeedback, setDataFeedback] = useState<{
     type: 'success' | 'error';
     message: string;
@@ -63,41 +79,56 @@ export function SettingsModal() {
     if (settingsOpen) {
       setTokenInput(useWorkbenchStore.getState().githubToken);
       setShowToken(false);
+      setVerifying(false);
       setTokenFeedback(null);
       setDataFeedback(null);
     }
   }, [settingsOpen]);
 
-  const refreshQuotaAfterTokenChange = async (nextToken: string) => {
+  const refreshQuotaAndQueries = async (nextToken: string) => {
     try {
       const info = await fetchSearchRateLimit(nextToken);
       if (info) {
         setRateLimit(info);
       }
-      void queryClient.invalidateQueries({ queryKey: ['github-search'] });
-      return true;
-    } catch (err) {
-      if (err instanceof GitHubApiError && err.status === 401) {
-        return false;
-      }
-      return true;
+    } catch {
+      // ignore secondary rate-limit fetch errors
     }
+    void queryClient.invalidateQueries({ queryKey: ['github-search'] });
   };
 
   const handleSaveToken = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = tokenInput.trim();
+    if (!cleaned || verifying) return;
+
     setTokenInput(cleaned);
-    setGithubToken(cleaned);
-    const valid = await refreshQuotaAfterTokenChange(cleaned);
-    setTokenFeedback(cleaned && !valid ? 'invalid' : 'saved');
+    setVerifying(true);
+    setTokenFeedback(null);
+
+    try {
+      const user = await fetchAuthenticatedUser(cleaned);
+      setGithubAuth(cleaned, user);
+      setTokenFeedback({ type: 'success', message: t('settings.tokenSaved') });
+      await refreshQuotaAndQueries(cleaned);
+    } catch (err) {
+      const isAuthErr = err instanceof GitHubApiError && err.status === 401;
+      setTokenFeedback({
+        type: 'error',
+        message: isAuthErr
+          ? t('settings.tokenVerifyInvalid')
+          : t('settings.tokenVerifyError'),
+      });
+    } finally {
+      setVerifying(false);
+    }
   };
 
-  const handleClearToken = async () => {
+  const handleDisconnect = async () => {
     setTokenInput('');
-    setGithubToken('');
-    setTokenFeedback('cleared');
-    await refreshQuotaAfterTokenChange('');
+    clearGithubAuth();
+    setTokenFeedback({ type: 'success', message: t('settings.tokenCleared') });
+    await refreshQuotaAndQueries('');
   };
 
   const handleExport = () => {
@@ -156,6 +187,7 @@ export function SettingsModal() {
   };
 
   const isAuthed = Boolean(githubToken.trim());
+  const isConnectedProfile = isAuthed && Boolean(githubUser);
 
   return (
     <Dialog open={settingsOpen} onOpenChange={setSettingsOpen}>
@@ -166,89 +198,164 @@ export function SettingsModal() {
         </DialogHeader>
 
         <div className="space-y-5 pt-1">
-          {/* GitHub Token Section */}
-          <form onSubmit={handleSaveToken} className="space-y-2.5">
+          {/* GitHub Token / Connected Account Section */}
+          <div className="space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <label className="flex items-center gap-1.5 text-xs font-medium text-foreground">
                 <KeyRound className="size-3.5 text-muted-foreground" />
                 {t('settings.tokenLabel')}
               </label>
-              <a
-                href="https://github.com/settings/personal-access-tokens/new"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground hover:underline underline-offset-4"
-              >
-                {t('settings.tokenCreateLink')}
-                <ExternalLink className="size-2.5" />
-              </a>
+              {!isConnectedProfile && (
+                <a
+                  href={GITHUB_TOKEN_CREATE_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground hover:underline underline-offset-4"
+                >
+                  {t('settings.tokenCreateLink')}
+                  <ExternalLink className="size-2.5" />
+                </a>
+              )}
             </div>
 
-            <div className="flex items-center gap-2">
-              <div className="relative flex-1">
-                <Input
-                  type={showToken ? 'text' : 'password'}
-                  value={tokenInput}
-                  onChange={(e) => setTokenInput(e.target.value)}
-                  placeholder={t('settings.tokenPlaceholder')}
-                  className="pr-9 font-mono text-xs"
-                  autoComplete="off"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowToken((v) => !v)}
-                  className="absolute top-1/2 right-2.5 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                  aria-label={showToken ? 'Hide token' : 'Show token'}
-                >
-                  {showToken ? (
-                    <EyeOff className="size-3.5" />
-                  ) : (
-                    <Eye className="size-3.5" />
-                  )}
-                </button>
-              </div>
-              <Button type="submit" size="sm" className="h-8 px-3 text-xs">
-                {t('settings.saveToken')}
-              </Button>
-              {githubToken && (
+            {isConnectedProfile && githubUser ? (
+              <div className="flex items-center justify-between gap-3 rounded-lg border border-border/70 bg-muted/30 px-3 py-2.5">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <div className="relative shrink-0">
+                    <img
+                      src={githubUser.avatar_url}
+                      alt={githubUser.login}
+                      className="size-8 rounded-full border border-border/60"
+                    />
+                    <span className="absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-popover bg-emerald-500" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <a
+                        href={githubUser.html_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="truncate text-xs font-medium text-foreground hover:underline underline-offset-4"
+                      >
+                        {githubUser.name || `@${githubUser.login}`}
+                      </a>
+                      <span className="rounded-full border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+                        {t('settings.connectedBadge')}
+                      </span>
+                    </div>
+                    <p className="truncate font-mono text-[11px] text-muted-foreground">
+                      @{githubUser.login}
+                    </p>
+                  </div>
+                </div>
+
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
-                  onClick={handleClearToken}
-                  className="h-8 px-2.5 text-xs"
+                  onClick={handleDisconnect}
+                  className="h-7 shrink-0 gap-1.5 rounded-lg border-border/60 px-2.5 text-xs text-muted-foreground hover:text-destructive"
                 >
-                  {t('settings.clearToken')}
+                  <LogOut className="size-3" />
+                  {t('settings.disconnectToken')}
                 </Button>
-              )}
-            </div>
+              </div>
+            ) : (
+              <form onSubmit={handleSaveToken} className="space-y-2.5">
+                <div className="flex items-center gap-2">
+                  <div className="relative flex-1">
+                    <Input
+                      type={showToken ? 'text' : 'password'}
+                      value={tokenInput}
+                      onChange={(e) => setTokenInput(e.target.value)}
+                      placeholder={t('settings.tokenPlaceholder')}
+                      className="pr-9 font-mono text-xs"
+                      autoComplete="off"
+                      disabled={verifying}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowToken((v) => !v)}
+                      className="absolute top-1/2 right-2.5 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                      aria-label={showToken ? 'Hide token' : 'Show token'}
+                    >
+                      {showToken ? (
+                        <EyeOff className="size-3.5" />
+                      ) : (
+                        <Eye className="size-3.5" />
+                      )}
+                    </button>
+                  </div>
+                  <Button
+                    type="submit"
+                    size="sm"
+                    disabled={!tokenInput.trim() || verifying}
+                    className="h-8 gap-1.5 px-3 text-xs"
+                  >
+                    {verifying && <Loader2 className="size-3 animate-spin" />}
+                    {verifying ? t('settings.tokenVerifying') : t('settings.saveToken')}
+                  </Button>
+                  {isAuthed && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={handleDisconnect}
+                      disabled={verifying}
+                      className="h-8 px-2.5 text-xs"
+                    >
+                      {t('settings.clearToken')}
+                    </Button>
+                  )}
+                </div>
+
+                {/* Lightweight collapsible 3-step guide */}
+                <div className="rounded-lg border border-border/60 bg-muted/25 px-3 py-2">
+                  <button
+                    type="button"
+                    onClick={() => setGuideOpen((v) => !v)}
+                    className="flex w-full items-center justify-between text-[11.5px] font-medium text-muted-foreground hover:text-foreground"
+                  >
+                    <span>{t('settings.tokenGuideTitle')}</span>
+                    {guideOpen ? (
+                      <ChevronUp className="size-3 opacity-70" />
+                    ) : (
+                      <ChevronDown className="size-3 opacity-70" />
+                    )}
+                  </button>
+                  {guideOpen && (
+                    <ol className="mt-1.5 space-y-1 text-[11px] leading-relaxed text-muted-foreground">
+                      <li>1. {t('settings.tokenGuideStep1')}</li>
+                      <li>2. {t('settings.tokenGuideStep2')}</li>
+                      <li>3. {t('settings.tokenGuideStep3')}</li>
+                    </ol>
+                  )}
+                </div>
+              </form>
+            )}
 
             {tokenFeedback && (
               <p
                 className={cn(
                   'flex items-center gap-1.5 text-xs',
-                  tokenFeedback === 'invalid' ? 'text-destructive' : 'text-emerald-500',
+                  tokenFeedback.type === 'error'
+                    ? 'text-destructive'
+                    : 'text-emerald-500',
                 )}
               >
-                {tokenFeedback === 'invalid' ? (
+                {tokenFeedback.type === 'error' ? (
                   <AlertCircle className="size-3.5 shrink-0" />
                 ) : (
                   <Check className="size-3.5 shrink-0" />
                 )}
-                <span>
-                  {tokenFeedback === 'saved'
-                    ? t('settings.tokenSaved')
-                    : tokenFeedback === 'invalid'
-                      ? t('settings.tokenSavedInvalid')
-                      : t('settings.tokenCleared')}
-                </span>
+                <span>{tokenFeedback.message}</span>
               </p>
             )}
 
             <p className="text-[11.5px] leading-relaxed text-muted-foreground">
               {t('settings.tokenHint')}
             </p>
-          </form>
+          </div>
 
           {/* Current Rate Limit Summary */}
           <div className="flex items-center justify-between rounded-lg border border-border/60 bg-muted/30 px-3 py-2.5">
@@ -279,7 +386,7 @@ export function SettingsModal() {
 
           <Separator />
 
-          {/* Data Backup & Migration (Token strictly excluded) */}
+          {/* Data Backup & Migration (Token & User strictly excluded) */}
           <div className="space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-medium text-foreground">
