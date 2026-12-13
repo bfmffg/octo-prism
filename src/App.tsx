@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
-import { BookMarked, CircleDot, Code2, Lock, Users } from 'lucide-react';
+import { BookMarked, CircleDot, Users } from 'lucide-react';
 import { cn } from 'cn';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { CommandBar } from '@/components/CommandBar';
@@ -30,7 +30,6 @@ const DIMENSIONS: {
   { id: 'repositories', labelKey: 'tabs.repositories', icon: BookMarked },
   { id: 'issues', labelKey: 'tabs.issues', icon: CircleDot },
   { id: 'users', labelKey: 'tabs.users', icon: Users },
-  { id: 'code', labelKey: 'tabs.code', icon: Code2 },
 ];
 
 export default function App() {
@@ -100,7 +99,6 @@ export default function App() {
                   {DIMENSIONS.map((tab) => {
                     const Icon = tab.icon;
                     const isActive = dimension === tab.id;
-                    const showLock = tab.id === 'code' && !githubToken.trim();
 
                     return (
                       <button
@@ -116,16 +114,18 @@ export default function App() {
                       >
                         <Icon className="size-3.5 opacity-80" />
                         <span>{t(tab.labelKey)}</span>
-                        {showLock && (
-                          <Lock className="size-2.5 text-muted-foreground/70" />
-                        )}
                       </button>
                     );
                   })}
                 </nav>
 
                 {/* 2. Live Syntax-Highlighted Command Bar */}
-                <CommandBar isFetching={queryResult.isFetching} />
+                <CommandBar
+                  isFetching={queryResult.isFetching}
+                  onForceRefresh={() => {
+                    void queryResult.refetch();
+                  }}
+                />
 
                 {/* 3. Single Compact Row of High-Frequency Filter Pills + More Filters */}
                 <QuickFilterBar />

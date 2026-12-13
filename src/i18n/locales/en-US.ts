@@ -20,7 +20,6 @@ export const enUS = {
     repositories: 'Repositories',
     issues: 'Issues & PRs',
     users: 'Users',
-    code: 'Code',
   },
   commandBar: {
     placeholder: 'Type or edit GitHub search qualifiers, press Enter to run...',
@@ -121,10 +120,6 @@ export const enUS = {
     emptyTitle: 'No matching results found',
     emptyDesc: 'Try widening the date range, lowering the star threshold, or adjusting qualifiers.',
     idleTitle: 'Enter a query or pick a preset from the sidebar',
-    codeTokenTitle: 'Add a local GitHub Token to unlock Code Search',
-    codeTokenDesc:
-      'GitHub requires authentication for the Code Search API. Your token is stored exclusively in your browser localStorage and sent directly to api.github.com.',
-    codeTokenAction: 'Configure Token',
     rateLimitTitle: 'GitHub API rate limit reached',
     rateLimitDesc:
       'Unauthenticated search is limited to 10 requests/min. Add a read-only local Personal Access Token in Settings to raise it to 30 requests/min.',
@@ -198,7 +193,7 @@ export const enUS = {
     desc: 'Configure your local GitHub token, data backup, appearance, and language.',
     tokenLabel: 'GitHub Personal Access Token (Local Read-Only)',
     tokenHint:
-      'Stored solely in browser localStorage and sent directly to api.github.com. Public read-only access boosts search rate limits from 10 to 30 req/min and unlocks Code Search.',
+      'Stored solely in browser localStorage and sent directly to api.github.com. Public read-only access boosts search rate limits from 10 to 30 req/min.',
     tokenPlaceholder: 'github_pat_... or ghp_...',
     tokenCreateLink: 'Create Fine-grained Token on GitHub',
     tokenGuideTitle: '3 quick steps to get a read-only token',

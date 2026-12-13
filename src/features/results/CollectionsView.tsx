@@ -740,7 +740,6 @@ function EditCommandDialog({
                     <SelectItem value="repositories">{t('tabs.repositories')}</SelectItem>
                     <SelectItem value="issues">{t('tabs.issues')}</SelectItem>
                     <SelectItem value="users">{t('tabs.users')}</SelectItem>
-                    <SelectItem value="code">{t('tabs.code')}</SelectItem>
                   </SelectContent>
                 </Select>
               </div>

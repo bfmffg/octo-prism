@@ -6,6 +6,7 @@ import {
   Copy,
   CornerDownLeft,
   ExternalLink,
+  Loader2,
   Terminal,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -30,16 +31,34 @@ import { tokenizeQuery } from '@/features/query-builder/query-parser';
 import { buildGitHubWebSearchUrl } from '@/lib/github-api';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
 
-export function CommandBar({ isFetching }: { isFetching?: boolean }) {
+export function CommandBar({
+  isFetching,
+  onForceRefresh,
+}: {
+  isFetching?: boolean;
+  onForceRefresh?: () => void;
+}) {
   const { t } = useTranslation();
   const dimension = useWorkbenchStore((s) => s.dimension);
   const query = useWorkbenchStore((s) => s.query);
+  const executedQuery = useWorkbenchStore((s) => s.executedQuery);
+  const page = useWorkbenchStore((s) => s.page);
   const sort = useWorkbenchStore((s) => s.sort);
   const order = useWorkbenchStore((s) => s.order);
   const setQuery = useWorkbenchStore((s) => s.setQuery);
   const executeQuery = useWorkbenchStore((s) => s.executeQuery);
   const saveCommand = useWorkbenchStore((s) => s.saveCommand);
   const commandFolders = useWorkbenchStore((s) => s.commandFolders);
+
+  const handleRun = () => {
+    const trimmed = query.trim();
+    if (!trimmed || isFetching) return;
+    if (trimmed === executedQuery.trim() && page === 1) {
+      onForceRefresh?.();
+    } else {
+      executeQuery(trimmed);
+    }
+  };
 
   const [copied, setCopied] = useState(false);
   const [saveDialogOpen, setSaveDialogOpen] = useState(false);
@@ -145,7 +164,7 @@ export function CommandBar({ isFetching }: { isFetching?: boolean }) {
             onKeyDown={(e) => {
               if (e.key === 'Enter') {
                 e.preventDefault();
-                executeQuery();
+                handleRun();
               }
             }}
             spellCheck={false}
@@ -226,12 +245,16 @@ export function CommandBar({ isFetching }: { isFetching?: boolean }) {
           <Button
             type="button"
             size="sm"
-            onClick={() => executeQuery()}
+            onClick={handleRun}
             disabled={!query.trim() || isFetching}
             className="ml-1 h-7 gap-1.5 rounded-lg px-2.5 text-xs font-medium"
           >
             <span>{t('commandBar.run')}</span>
-            <CornerDownLeft className="size-3 opacity-75" />
+            {isFetching ? (
+              <Loader2 className="size-3 animate-spin" />
+            ) : (
+              <CornerDownLeft className="size-3 opacity-75" />
+            )}
           </Button>
         </div>
       </div>

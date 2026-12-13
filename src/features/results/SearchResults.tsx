@@ -11,7 +11,6 @@ import {
   CircleDot,
   Clock,
   ExternalLink,
-  FileCode2,
   Folder,
   FolderPlus,
   GitFork,
@@ -42,7 +41,6 @@ import {
   extractRepoNameFromApiUrl,
   GitHubApiError,
   searchGitHub,
-  type GitHubCodeItem,
   type GitHubIssueItem,
   type GitHubRepoItem,
   type GitHubUserItem,
@@ -81,7 +79,6 @@ export function useGitHubSearchQuery() {
   const setRateLimit = useWorkbenchStore((s) => s.setRateLimit);
 
   const trimmedToken = githubToken.trim();
-  const needsTokenForCode = dimension === 'code' && !trimmedToken;
 
   return useQuery({
     queryKey: ['github-search', dimension, executedQuery, sort, order, page, trimmedToken],
@@ -97,7 +94,7 @@ export function useGitHubSearchQuery() {
         signal,
         onRateLimit: setRateLimit,
       }),
-    enabled: Boolean(executedQuery.trim()) && !needsTokenForCode,
+    enabled: Boolean(executedQuery.trim()),
     staleTime: 1000 * 60 * 5,
     gcTime: 1000 * 60 * 15,
     retry: false,
@@ -119,30 +116,6 @@ export function SearchResults({
   const setPage = useWorkbenchStore((s) => s.setPage);
   const setSettingsOpen = useWorkbenchStore((s) => s.setSettingsOpen);
   const setGithubToken = useWorkbenchStore((s) => s.setGithubToken);
-
-  // Code search requires token
-  if (dimension === 'code' && !githubToken.trim()) {
-    return (
-      <div className="flex flex-col items-center justify-center rounded-xl border border-border/60 bg-card/40 px-6 py-16 text-center">
-        <div className="mb-3 flex size-10 items-center justify-center rounded-xl border border-border/70 bg-muted/50 text-foreground">
-          <KeyRound className="size-4" />
-        </div>
-        <h3 className="text-sm font-medium text-foreground">
-          {t('results.codeTokenTitle')}
-        </h3>
-        <p className="mt-1.5 max-w-md text-xs leading-relaxed text-muted-foreground">
-          {t('results.codeTokenDesc')}
-        </p>
-        <Button
-          size="sm"
-          className="mt-4 h-8 rounded-lg px-3 text-xs"
-          onClick={() => setSettingsOpen(true)}
-        >
-          {t('results.codeTokenAction')}
-        </Button>
-      </div>
-    );
-  }
 
   if (!executedQuery.trim()) {
     return (
@@ -329,11 +302,6 @@ export function SearchResults({
 
         {dimension === 'users' &&
           (items as GitHubUserItem[]).map((user) => <UserRow key={user.id} user={user} />)}
-
-        {dimension === 'code' &&
-          (items as GitHubCodeItem[]).map((code) => (
-            <CodeRow key={`${code.repository.id}-${code.path}-${code.sha}`} code={code} />
-          ))}
       </div>
 
       {/* Pagination */}
@@ -789,47 +757,5 @@ function BookmarkActionButton({
         />
       </PopoverContent>
     </Popover>
-  );
-}
-
-function CodeRow({ code }: { code: GitHubCodeItem }) {
-  return (
-    <article className="group flex items-start justify-between gap-4 px-4 py-3.5 transition-colors hover:bg-muted/30">
-      <div className="min-w-0 flex-1 space-y-1">
-        <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          <FileCode2 className="size-3.5 shrink-0" />
-          <a
-            href={code.repository.html_url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="truncate hover:text-foreground hover:underline underline-offset-4"
-          >
-            {code.repository.full_name}
-          </a>
-        </div>
-        <a
-          href={code.html_url}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="block truncate font-mono text-[13px] font-medium text-foreground hover:underline underline-offset-4"
-        >
-          {code.path}
-        </a>
-        {code.repository.description && (
-          <p className="line-clamp-1 text-xs text-muted-foreground">
-            {code.repository.description}
-          </p>
-        )}
-      </div>
-
-      <a
-        href={code.html_url}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="shrink-0 rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-      >
-        <ExternalLink className="size-3.5" />
-      </a>
-    </article>
   );
 }

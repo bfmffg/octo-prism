@@ -1,4 +1,4 @@
-export type SearchDimension = 'repositories' | 'issues' | 'users' | 'code';
+export type SearchDimension = 'repositories' | 'issues' | 'users';
 
 export interface RateLimitInfo {
   limit: number;
@@ -76,25 +76,10 @@ export interface GitHubUserItem {
   score: number;
 }
 
-export interface GitHubCodeItem {
-  name: string;
-  path: string;
-  sha: string;
-  html_url: string;
-  repository: {
-    id: number;
-    full_name: string;
-    html_url: string;
-    description: string | null;
-    owner: GitHubOwner;
-  };
-}
-
 export type GitHubSearchItem =
   | GitHubRepoItem
   | GitHubIssueItem
-  | GitHubUserItem
-  | GitHubCodeItem;
+  | GitHubUserItem;
 
 export interface GitHubSearchResponse<T = GitHubSearchItem> {
   total_count: number;
@@ -168,7 +153,6 @@ const ENDPOINT_MAP: Record<SearchDimension, string> = {
   repositories: 'https://api.github.com/search/repositories',
   issues: 'https://api.github.com/search/issues',
   users: 'https://api.github.com/search/users',
-  code: 'https://api.github.com/search/code',
 };
 
 export async function searchGitHub<T = GitHubSearchItem>({
@@ -192,13 +176,6 @@ export async function searchGitHub<T = GitHubSearchItem>({
     };
   }
 
-  if (dimension === 'code' && !token?.trim()) {
-    throw new GitHubApiError('GitHub Code Search requires a personal access token.', {
-      status: 401,
-      isAuthRequired: true,
-    });
-  }
-
   const url = new URL(ENDPOINT_MAP[dimension]);
   url.searchParams.set('q', trimmed);
   if (sort && sort !== 'best-match') {
@@ -210,7 +187,6 @@ export async function searchGitHub<T = GitHubSearchItem>({
 
   const headers: Record<string, string> = {
     Accept: 'application/vnd.github+json',
-    'X-GitHub-Api-Version': '2022-11-28',
   };
 
   if (token?.trim()) {
@@ -296,7 +272,6 @@ export function extractRepoNameFromApiUrl(repositoryUrl: string): string {
 export async function fetchSearchRateLimit(token?: string): Promise<RateLimitInfo | null> {
   const headers: Record<string, string> = {
     Accept: 'application/vnd.github+json',
-    'X-GitHub-Api-Version': '2022-11-28',
   };
 
   if (token?.trim()) {

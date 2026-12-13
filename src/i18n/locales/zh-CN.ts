@@ -20,7 +20,6 @@ export const zhCN = {
     repositories: 'Repositories',
     issues: 'Issues & PRs',
     users: 'Users',
-    code: 'Code',
   },
   commandBar: {
     placeholder: '输入或编辑 GitHub 高级检索语法，按 Enter 执行...',
@@ -121,10 +120,6 @@ export const zhCN = {
     emptyTitle: '没有找到匹配的结果',
     emptyDesc: '可以尝试放宽时间范围、降低 Star 门槛，或切换其他关键词。',
     idleTitle: '输入检索条件或选择左侧预设开始探索',
-    codeTokenTitle: '填写本地 GitHub Token 即可解锁 Code 搜索',
-    codeTokenDesc:
-      'GitHub 官方要求代码搜索接口必须携带认证凭证。你的 Token 仅保存在浏览器 localStorage 中，不会上传到任何第三方服务器。',
-    codeTokenAction: '前往填写 Token',
     rateLimitTitle: '已触发 GitHub API 速率限制',
     rateLimitDesc:
       '未认证请求限制为 10 次/分钟。你可以在设置中填入本地只读 Personal Access Token，将额度提升至 30 次/分钟。',
@@ -198,7 +193,7 @@ export const zhCN = {
     desc: '管理本地 GitHub 认证凭证、数据备份、界面主题与显示语言。',
     tokenLabel: 'GitHub Personal Access Token（本地只读）',
     tokenHint:
-      '仅存储在当前浏览器的 localStorage 中，直接发往 api.github.com。无需勾选任何写权限，公开仓库只读即可将搜索限流从 10 次/分钟提升至 30 次/分钟，并解锁 Code 搜索。',
+      '仅存储在当前浏览器的 localStorage 中，直接发往 api.github.com。无需勾选任何写权限，公开仓库只读即可将搜索限流从 10 次/分钟提升至 30 次/分钟。',
     tokenPlaceholder: 'github_pat_... 或 ghp_...',
     tokenCreateLink: '前往 GitHub 生成 Fine-grained Token',
     tokenGuideTitle: '3 步快速获取只读 Token',

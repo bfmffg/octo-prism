@@ -136,6 +136,19 @@ interface WorkbenchState {
 const DEFAULT_PRESET = getDefaultPreset();
 const INITIAL_QUERY = DEFAULT_PRESET.buildQuery();
 
+const VALID_DIMENSIONS: readonly SearchDimension[] = [
+  'repositories',
+  'issues',
+  'users',
+];
+
+function normalizeDimension(dim: unknown): SearchDimension {
+  if (typeof dim === 'string' && (VALID_DIMENSIONS as readonly string[]).includes(dim)) {
+    return dim as SearchDimension;
+  }
+  return 'repositories';
+}
+
 const DEFAULT_QUERY_BY_DIMENSION: Record<
   SearchDimension,
   { query: string; sort: string; order: 'desc' | 'asc' }
@@ -153,11 +166,6 @@ const DEFAULT_QUERY_BY_DIMENSION: Record<
   users: {
     query: 'type:user followers:>500 repos:>20',
     sort: 'followers',
-    order: 'desc',
-  },
-  code: {
-    query: 'language:TypeScript "createContext"',
-    sort: 'best-match',
     order: 'desc',
   },
 };
@@ -190,7 +198,7 @@ export function validateBackupPayload(raw: unknown): OctoPrismBackupPayload | nu
         typeof (c as SavedCommand).id === 'string' &&
         typeof (c as SavedCommand).title === 'string' &&
         typeof (c as SavedCommand).query === 'string' &&
-        ['repositories', 'issues', 'users', 'code'].includes((c as SavedCommand).dimension),
+        (VALID_DIMENSIONS as readonly string[]).includes((c as SavedCommand).dimension),
     );
 
   const isBookmarkArray = (arr: unknown): arr is BookmarkedItem[] =>
@@ -444,7 +452,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
         set({
           activeView: 'search',
           activePresetId: null,
-          dimension: cmd.dimension,
+          dimension: normalizeDimension(cmd.dimension),
           query: cmd.query,
           executedQuery: cmd.query,
           sort: cmd.sort,
@@ -608,6 +616,28 @@ export const useWorkbenchStore = create<WorkbenchState>()(
         bookmarkFolders: state.bookmarkFolders,
         bookmarks: state.bookmarks,
       }),
+      merge: (persistedState, currentState) => {
+        const persisted = (persistedState ?? {}) as Partial<WorkbenchState> & {
+          activeTab?: string;
+        };
+        const safeCommands = Array.isArray(persisted.savedCommands)
+          ? persisted.savedCommands.filter((c) =>
+              (VALID_DIMENSIONS as readonly string[]).includes(c.dimension),
+            )
+          : currentState.savedCommands;
+
+        const safeDimension =
+          persisted.activeTab === 'code'
+            ? 'repositories'
+            : normalizeDimension(persisted.dimension ?? currentState.dimension);
+
+        return {
+          ...currentState,
+          ...persisted,
+          dimension: safeDimension,
+          savedCommands: safeCommands,
+        };
+      },
     },
   ),
 );

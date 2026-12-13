@@ -92,9 +92,7 @@ export function QuickFilterBar() {
       ? repoAdvancedCount
       : dimension === 'issues'
         ? issueAdvancedCount
-        : dimension === 'users'
-          ? userAdvancedCount
-          : 0;
+        : userAdvancedCount;
 
   const sortOptions =
     dimension === 'repositories'
@@ -110,13 +108,11 @@ export function QuickFilterBar() {
             { value: 'updated', label: t('filters.sortUpdated') },
             { value: 'comments', label: t('filters.sortComments') },
           ]
-        : dimension === 'users'
-          ? [
-              { value: 'best-match', label: t('filters.sortBestMatch') },
-              { value: 'followers', label: t('filters.sortFollowers') },
-              { value: 'repositories', label: t('filters.sortRepos') },
-            ]
-          : [{ value: 'best-match', label: t('filters.sortBestMatch') }];
+        : [
+            { value: 'best-match', label: t('filters.sortBestMatch') },
+            { value: 'followers', label: t('filters.sortFollowers') },
+            { value: 'repositories', label: t('filters.sortRepos') },
+          ];
 
   const timeOptions: { value: TimeRangePreset; label: string }[] = [
     { value: 'any', label: t('filters.anyTime') },
@@ -132,10 +128,8 @@ export function QuickFilterBar() {
       applyQueryChange('stars:>100 archived:false');
     } else if (dimension === 'issues') {
       applyQueryChange('is:issue is:open');
-    } else if (dimension === 'users') {
-      applyQueryChange('type:user followers:>100');
     } else {
-      applyQueryChange('');
+      applyQueryChange('type:user followers:>100');
     }
   };
 
@@ -328,39 +322,6 @@ export function QuickFilterBar() {
               </SelectContent>
             </Select>
           )}
-
-          {/* CODE quick pill */}
-          {dimension === 'code' && (
-            <Select
-              value={extractRepoFilters(query).language || '__any__'}
-              onValueChange={(val) => {
-                const next = replaceQualifier(
-                  query,
-                  'language',
-                  !val || val === '__any__' ? null : formatQualifierValue(val),
-                  { matchNegated: false },
-                );
-                applyQueryChange(next);
-              }}
-            >
-              <SelectTrigger
-                size="sm"
-                className="h-7 rounded-full border-border/60 bg-background/70 px-2.5 text-xs text-muted-foreground hover:text-foreground"
-              >
-                <SelectValue placeholder={t('filters.language')}>
-                  {extractRepoFilters(query).language || t('filters.anyLanguage')}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="__any__">{t('filters.anyLanguage')}</SelectItem>
-                {POPULAR_LANGUAGES.map((lang) => (
-                  <SelectItem key={lang} value={lang}>
-                    {lang}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          )}
         </div>
 
         {/* Right controls: Sort + More Filters drawer toggle */}
@@ -392,36 +353,34 @@ export function QuickFilterBar() {
             </Select>
           )}
 
-          {dimension !== 'code' && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setDrawerOpen((v) => !v)}
-              className={cn(
-                'h-7 gap-1.5 rounded-full border-border/60 px-2.5 text-xs font-normal text-muted-foreground hover:text-foreground',
-                drawerOpen && 'border-foreground/30 bg-muted/60 text-foreground',
-              )}
-            >
-              <SlidersHorizontal className="size-3" />
-              <span>{t('filters.moreFilters')}</span>
-              {activeAdvancedCount > 0 && (
-                <span className="flex size-4 items-center justify-center rounded-full bg-foreground text-[10px] font-medium text-background">
-                  {activeAdvancedCount}
-                </span>
-              )}
-              {drawerOpen ? (
-                <ChevronUp className="size-3 opacity-70" />
-              ) : (
-                <ChevronDown className="size-3 opacity-70" />
-              )}
-            </Button>
-          )}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setDrawerOpen((v) => !v)}
+            className={cn(
+              'h-7 gap-1.5 rounded-full border-border/60 px-2.5 text-xs font-normal text-muted-foreground hover:text-foreground',
+              drawerOpen && 'border-foreground/30 bg-muted/60 text-foreground',
+            )}
+          >
+            <SlidersHorizontal className="size-3" />
+            <span>{t('filters.moreFilters')}</span>
+            {activeAdvancedCount > 0 && (
+              <span className="flex size-4 items-center justify-center rounded-full bg-foreground text-[10px] font-medium text-background">
+                {activeAdvancedCount}
+              </span>
+            )}
+            {drawerOpen ? (
+              <ChevronUp className="size-3 opacity-70" />
+            ) : (
+              <ChevronDown className="size-3 opacity-70" />
+            )}
+          </Button>
         </div>
       </div>
 
       {/* Collapsible Advanced Filters Panel (Progressive Disclosure) */}
-      {drawerOpen && dimension !== 'code' && (
+      {drawerOpen && (
         <div className="rounded-xl border border-border/60 bg-card/50 p-4">
           {dimension === 'repositories' && (
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">

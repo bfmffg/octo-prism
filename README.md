@@ -35,7 +35,7 @@
 - **Dynamic Curated Presets** — 3 built-in general presets covering Repositories, Issues & PRs, and Users (Trending New Repos, Good First Issues, Active Developers) with dynamically computed relative dates.
 - **Interactive Tag & Label Chaining** — Click any repository `topic` or issue `label` on a result card to append it to your active query (deduplicated) and search immediately.
 - **Personal Knowledge Loop (Zero Backend)** — Organize **Saved Commands** and **Bookmarks** into custom folders, attach private notes & tags, filter by keyword, and export/import JSON backups (strictly excluding your GitHub Token).
-- **Rate-Limit Aware & Local Token Support** — Tracks `x-ratelimit-remaining` / `x-ratelimit-reset` live in the sidebar, caches responses via TanStack Query, and supports a local read-only GitHub Personal Access Token (`localStorage` only) to lift rate limits from 10 to 30 req/min and unlock **Code Search**.
+- **Rate-Limit Aware & Local Token Support** — Tracks `x-ratelimit-remaining` / `x-ratelimit-reset` live in the sidebar, caches responses via TanStack Query, and supports a local read-only GitHub Personal Access Token (`localStorage` only) to lift rate limits from 10 to 30 req/min.
 - **Command Palette (`⌘K` / `Ctrl K`)** — Powered by `cmdk` with OS-adaptive shortcut hints.
 
 ## Tech Stack
@@ -84,7 +84,7 @@ pnpm preview
 
 **OctoPrism** 是一款纯前端、零后端的 **GitHub 高级检索与收藏工作台**，主打极简克制的交互体验：
 
-- **渐进式可视化检索**：实时语法高亮命令栏 + 单行高频快捷胶囊 + 可折叠「更多筛选」面板，覆盖 `Repositories`、`Issues & PRs`、`Users` 与 `Code` 四大维度。
+- **渐进式可视化检索**：实时语法高亮命令栏 + 单行高频快捷胶囊 + 可折叠「更多筛选」面板，覆盖 `Repositories`、`Issues & PRs` 与 `Users` 三大核心维度。
 - **动态相对日期预设**：内置「热门新项目」「优质练手 Issue」「活跃开发者发现」3 个通用精选预设（覆盖 Repositories / Issues & PRs / Users），日期动态计算，开箱即用。
 - **个人命令库与收藏夹**：支持自定义文件夹分类、命令编辑复用、收藏私人备注与自定义标签、关键词过滤，以及**不含 Token 的安全 JSON 导入/导出**。
 - **限流感知与隐私安全**：本地只读 GitHub Token 仅保存在浏览器 `localStorage` 中，直连 `api.github.com`，无任何第三方服务端中转。
