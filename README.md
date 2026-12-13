@@ -4,14 +4,14 @@
 
 **A minimalist, keyboard-first GitHub advanced search & bookmark workbench.**
 
-一个现代、克制、零后端的 **GitHub 全能高级检索与收藏工作台**。
+**English** | [简体中文](./README.zh-CN.md)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-zinc.svg)](./LICENSE)
 [![React 19](https://img.shields.io/badge/React-19-blue.svg)](https://react.dev)
 [![TypeScript](https://img.shields.io/badge/TypeScript-ESM-3178c6.svg)](https://www.typescriptlang.org)
 [![Tailwind CSS v4](https://img.shields.io/badge/Tailwind_CSS-v4-38bdf8.svg)](https://tailwindcss.com)
 
-[Live Demo](https://bfmffg.github.io/octo-prism/) · [中文简介](#中文简介) · [Getting Started](#getting-started)
+**[Live Demo](https://bfmffg.github.io/octo-prism/)** · [Highlights](#highlights) · [Privacy & Security](#privacy--security) · [Getting Started](#getting-started)
 
 </div>
 
@@ -20,23 +20,31 @@
 <!-- Preview placeholder: replace with real dark/light screenshots after deployment -->
 <div align="center">
   <img src="./docs/preview-placeholder.png" alt="OctoPrism Workbench Preview" width="880" />
-  <p><sub><em>Preview placeholder — add a screenshot at <code>docs/preview-placeholder.png</code> once deployed.</em></sub></p>
+  <p><sub><em>Preview placeholder — add a screenshot at <code>docs/preview-placeholder.png</code> once ready.</em></sub></p>
 </div>
 
 ## Live Demo
 
-> **Live Demo:** https://bfmffg.github.io/octo-prism/
+Try OctoPrism directly in your browser (zero backend, zero installation):
+
+**https://bfmffg.github.io/octo-prism/**
 
 ## Highlights
 
-- **Minimalist Dual-Pane Workspace** — Linear / Vercel / Raycast-inspired Zinc aesthetic with a collapsible `240px` sidebar, dark & light themes, and full `en-US` / `zh-CN` i18n.
-- **Live Syntax-Highlighted Command Bar** — Directly edit GitHub search qualifiers in `font-mono` with real-time highlighting, one-click Run, Copy, Open on GitHub, and Save to Library.
-- **Progressive Disclosure Filters** — Keep the top bar clean with a single row of high-frequency pills (`Language`, `Time Range`, `Unassigned`, `No Linked PR`), while advanced qualifiers live inside a collapsible **More Filters** panel.
-- **Dynamic Curated Presets** — 3 built-in general presets covering Repositories, Issues & PRs, and Users (Trending New Repos, Good First Issues, Active Developers) with dynamically computed relative dates.
-- **Interactive Tag & Label Chaining** — Click any repository `topic` or issue `label` on a result card to append it to your active query (deduplicated) and search immediately.
-- **Personal Knowledge Loop (Zero Backend)** — Organize **Saved Commands** and **Bookmarks** into custom folders, attach private notes & tags, filter by keyword, and enjoy one-click local backup & migration (strictly excluding your GitHub Token).
-- **Rate-Limit Aware & Local Token Support** — Tracks `x-ratelimit-remaining` / `x-ratelimit-reset` live in the sidebar, caches responses via TanStack Query, and supports a local read-only GitHub Personal Access Token (`localStorage` only) to lift rate limits from 10 to 30 req/min.
-- **Command Palette (`⌘K` / `Ctrl K`)** — Powered by `cmdk` with OS-adaptive shortcut hints.
+- **Minimalist Dual-Pane Workspace** — Linear / Vercel / Raycast-inspired Zinc aesthetic with a collapsible `240px` sidebar, dark & light themes, and instant `English` / `简体中文` switching.
+- **Three Core Search Dimensions** — Complete pure-frontend coverage for **Repositories**, **Issues & PRs**, and **Users**, powered directly by the official GitHub Search API.
+- **Live Syntax-Highlighted Command Bar** — Edit GitHub search qualifiers in `font-mono` with real-time highlighting, force-refresh on Run / Enter, one-click Copy, Open on GitHub, and Save to Library.
+- **Progressive Disclosure Filters** — Keep the top bar clean with a single row of high-frequency quick pills (`Language`, `Time Range`, `Unassigned`, `No Linked PR`), while advanced qualifiers stay neatly tucked inside a collapsible **More Filters** panel.
+- **Customizable Curated Presets** — Ships with 3 general presets with dynamically computed relative dates (**Trending New Repos**, **Good First Issues**, **Active Developers**). Hover any preset to customize or hide it locally, and restore factory defaults in one click.
+- **Interactive Topic & Label Chaining** — Click any repository `topic` or issue `label` on a result card to append it to your active query (deduplicated) and search immediately.
+- **Personal Knowledge Loop** — Organize **Saved Commands** and **Bookmarks** into custom folders, attach private notes & custom tags, filter by keyword, and perform **one-click local backup & migration**.
+- **Command Palette (`⌘K` / `Ctrl K`)** — Powered by `cmdk` with OS-adaptive shortcut hints to jump across presets, saved commands, theme, and language.
+
+## Privacy & Security
+
+- **100% Pure Frontend, Zero Backend** — All requests go directly from your browser to `api.github.com`. No proxy, no tracking, no third-party servers.
+- **Optional Read-Only Local Token** — Connect a GitHub Fine-grained Personal Access Token (public read-only, no write scopes needed) via a pre-filled 3-step guide to raise search rate limits from `10 req/min` to `30 req/min`. Your token is verified via `GET /user` and stored exclusively in your browser's `localStorage`.
+- **Safe Backup Files** — Exported backup files include your saved commands, bookmarks, folders, notes, and preset customizations, while **strictly excluding your GitHub Token and account info**. Importing a backup never overwrites your currently connected token.
 
 ## Tech Stack
 
@@ -47,7 +55,7 @@
 | State & Persistence | Zustand (`persist` to `localStorage`) |
 | Data Fetching & Cache | TanStack Query (React Query) |
 | Command Palette | `cmdk` |
-| Internationalization | `i18next` + `react-i18next` (`zh-CN` & `en-US`) |
+| Internationalization | `i18next` + `react-i18next` (`en-US` & `zh-CN`) |
 
 ## Getting Started
 
@@ -77,17 +85,6 @@ pnpm typecheck
 pnpm build
 pnpm preview
 ```
-
----
-
-## 中文简介
-
-**OctoPrism** 是一款纯前端、零后端的 **GitHub 高级检索与收藏工作台**，主打极简克制的交互体验：
-
-- **渐进式可视化检索**：实时语法高亮命令栏 + 单行高频快捷胶囊 + 可折叠「更多筛选」面板，覆盖 `Repositories`、`Issues & PRs` 与 `Users` 三大核心维度。
-- **动态相对日期预设**：内置「热门新项目」「优质练手 Issue」「活跃开发者发现」3 个通用精选预设（覆盖 Repositories / Issues & PRs / Users），日期动态计算，开箱即用。
-- **个人命令库与收藏夹**：支持自定义文件夹分类、命令编辑复用、收藏私人备注与自定义标签、关键词过滤，以及**不含 Token 的本地数据一键备份与迁移**。
-- **限流感知与隐私安全**：本地只读 GitHub Token 仅保存在浏览器 `localStorage` 中，直连 `api.github.com`，无任何第三方服务端中转。
 
 ## License
 
