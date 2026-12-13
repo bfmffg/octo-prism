@@ -1,0 +1,265 @@
+import { useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import {
+  BookmarkPlus,
+  Check,
+  Copy,
+  CornerDownLeft,
+  ExternalLink,
+  Terminal,
+} from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { tokenizeQuery } from '@/features/query-builder/query-parser';
+import { buildGitHubWebSearchUrl } from '@/lib/github-api';
+import { useWorkbenchStore } from '@/store/useWorkbenchStore';
+
+export function CommandBar({ isFetching }: { isFetching?: boolean }) {
+  const { t } = useTranslation();
+  const dimension = useWorkbenchStore((s) => s.dimension);
+  const query = useWorkbenchStore((s) => s.query);
+  const sort = useWorkbenchStore((s) => s.sort);
+  const order = useWorkbenchStore((s) => s.order);
+  const setQuery = useWorkbenchStore((s) => s.setQuery);
+  const executeQuery = useWorkbenchStore((s) => s.executeQuery);
+  const saveCommand = useWorkbenchStore((s) => s.saveCommand);
+
+  const [copied, setCopied] = useState(false);
+  const [saveDialogOpen, setSaveDialogOpen] = useState(false);
+  const [commandTitle, setCommandTitle] = useState('');
+  const [savedToast, setSavedToast] = useState(false);
+
+  const highlightRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const tokens = tokenizeQuery(query);
+
+  const handleScroll = () => {
+    if (highlightRef.current && inputRef.current) {
+      highlightRef.current.scrollLeft = inputRef.current.scrollLeft;
+    }
+  };
+
+  const handleCopy = async () => {
+    if (!query.trim()) return;
+    try {
+      await navigator.clipboard.writeText(query.trim());
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1600);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
+  const handleOpenGitHub = () => {
+    if (!query.trim()) return;
+    const url = buildGitHubWebSearchUrl(dimension, query, sort, order);
+    window.open(url, '_blank', 'noopener,noreferrer');
+  };
+
+  const handleOpenSaveDialog = () => {
+    if (!query.trim()) return;
+    setCommandTitle('');
+    setSaveDialogOpen(true);
+  };
+
+  const handleSaveConfirm = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!commandTitle.trim()) return;
+    saveCommand(commandTitle.trim());
+    setSaveDialogOpen(false);
+    setSavedToast(true);
+    setTimeout(() => setSavedToast(false), 1800);
+  };
+
+  return (
+    <>
+      <div className="group relative flex items-center gap-2 rounded-xl border border-border/70 bg-card/60 px-3 py-2 transition-colors focus-within:border-foreground/30 focus-within:bg-card">
+        <Terminal className="size-4 shrink-0 text-muted-foreground/80" />
+
+        {/* Syntax-highlighted editable input container */}
+        <div className="relative h-7 flex-1 overflow-hidden">
+          <div
+            ref={highlightRef}
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 flex items-center overflow-hidden whitespace-pre font-mono text-[13px] leading-7 tracking-normal"
+          >
+            {query.length === 0 ? (
+              <span className="font-sans text-[13px] text-muted-foreground/60">
+                {t('commandBar.placeholder')}
+              </span>
+            ) : (
+              tokens.map((tok, idx) => {
+                if (tok.type === 'whitespace') {
+                  return <span key={idx}>{tok.raw}</span>;
+                }
+                if (tok.type === 'qualifier') {
+                  return (
+                    <span key={idx}>
+                      {tok.negated && (
+                        <span className="text-rose-500 dark:text-rose-400">-</span>
+                      )}
+                      <span className="text-sky-600 dark:text-sky-400">{tok.key}</span>
+                      <span className="text-muted-foreground/70">:</span>
+                      <span className="text-amber-700 dark:text-amber-300">{tok.value}</span>
+                    </span>
+                  );
+                }
+                return (
+                  <span key={idx} className="text-foreground">
+                    {tok.raw}
+                  </span>
+                );
+              })
+            )}
+          </div>
+
+          <input
+            ref={inputRef}
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onScroll={handleScroll}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                executeQuery();
+              }
+            }}
+            spellCheck={false}
+            autoComplete="off"
+            aria-label={t('commandBar.placeholder')}
+            className="relative z-10 h-full w-full bg-transparent font-mono text-[13px] leading-7 tracking-normal text-transparent caret-foreground outline-none selection:bg-foreground/15"
+          />
+        </div>
+
+        {/* Right icon actions */}
+        <div className="flex shrink-0 items-center gap-1 border-l border-border/60 pl-2">
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={handleCopy}
+                  disabled={!query.trim()}
+                  className="text-muted-foreground hover:text-foreground"
+                >
+                  {copied ? (
+                    <Check className="size-3.5 text-emerald-500" />
+                  ) : (
+                    <Copy className="size-3.5" />
+                  )}
+                </Button>
+              }
+            />
+            <TooltipContent>
+              {copied ? t('commandBar.copied') : t('commandBar.copy')}
+            </TooltipContent>
+          </Tooltip>
+
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={handleOpenGitHub}
+                  disabled={!query.trim()}
+                  className="text-muted-foreground hover:text-foreground"
+                >
+                  <ExternalLink className="size-3.5" />
+                </Button>
+              }
+            />
+            <TooltipContent>{t('commandBar.openGitHub')}</TooltipContent>
+          </Tooltip>
+
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={handleOpenSaveDialog}
+                  disabled={!query.trim()}
+                  className="text-muted-foreground hover:text-foreground"
+                >
+                  {savedToast ? (
+                    <Check className="size-3.5 text-emerald-500" />
+                  ) : (
+                    <BookmarkPlus className="size-3.5" />
+                  )}
+                </Button>
+              }
+            />
+            <TooltipContent>
+              {savedToast ? t('commandBar.savedSuccess') : t('commandBar.saveCommand')}
+            </TooltipContent>
+          </Tooltip>
+
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => executeQuery()}
+            disabled={!query.trim() || isFetching}
+            className="ml-1 h-7 gap-1.5 rounded-lg px-2.5 text-xs font-medium"
+          >
+            <span>{t('commandBar.run')}</span>
+            <CornerDownLeft className="size-3 opacity-75" />
+          </Button>
+        </div>
+      </div>
+
+      {/* Save command dialog */}
+      <Dialog open={saveDialogOpen} onOpenChange={setSaveDialogOpen}>
+        <DialogContent className="sm:max-w-md">
+          <form onSubmit={handleSaveConfirm} className="space-y-4">
+            <DialogHeader>
+              <DialogTitle>{t('commandBar.saveModalTitle')}</DialogTitle>
+              <DialogDescription>{t('commandBar.saveModalDesc')}</DialogDescription>
+            </DialogHeader>
+
+            <div className="space-y-2.5">
+              <Input
+                autoFocus
+                value={commandTitle}
+                onChange={(e) => setCommandTitle(e.target.value)}
+                placeholder={t('commandBar.saveModalPlaceholder')}
+              />
+              <div className="rounded-lg border border-border/60 bg-muted/40 px-3 py-2 font-mono text-xs text-muted-foreground break-all">
+                {query}
+              </div>
+            </div>
+
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setSaveDialogOpen(false)}
+              >
+                {t('commandBar.cancel')}
+              </Button>
+              <Button type="submit" size="sm" disabled={!commandTitle.trim()}>
+                {t('commandBar.saveConfirm')}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}

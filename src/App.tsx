@@ -1,0 +1,126 @@
+import { useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
+import { BookMarked, CircleDot, Code2, Lock, Users } from 'lucide-react';
+import { cn } from 'cn';
+import { TooltipProvider } from '@/components/ui/tooltip';
+import { CommandBar } from '@/components/CommandBar';
+import { CommandPalette } from '@/components/CommandPalette';
+import { SettingsModal } from '@/components/SettingsModal';
+import { Sidebar } from '@/components/Sidebar';
+import { QuickFilterBar } from '@/features/query-builder/QuickFilterBar';
+import {
+  BookmarksView,
+  SavedCommandsView,
+} from '@/features/results/CollectionsView';
+import {
+  SearchResults,
+  useGitHubSearchQuery,
+} from '@/features/results/SearchResults';
+import type { SearchDimension } from '@/lib/github-api';
+import { useWorkbenchStore } from '@/store/useWorkbenchStore';
+
+const DIMENSIONS: {
+  id: SearchDimension;
+  labelKey: string;
+  icon: typeof BookMarked;
+}[] = [
+  { id: 'repositories', labelKey: 'tabs.repositories', icon: BookMarked },
+  { id: 'issues', labelKey: 'tabs.issues', icon: CircleDot },
+  { id: 'users', labelKey: 'tabs.users', icon: Users },
+  { id: 'code', labelKey: 'tabs.code', icon: Code2 },
+];
+
+export default function App() {
+  const { t, i18n } = useTranslation();
+  const theme = useWorkbenchStore((s) => s.theme);
+  const language = useWorkbenchStore((s) => s.language);
+  const activeView = useWorkbenchStore((s) => s.activeView);
+  const dimension = useWorkbenchStore((s) => s.dimension);
+  const setDimension = useWorkbenchStore((s) => s.setDimension);
+  const githubToken = useWorkbenchStore((s) => s.githubToken);
+
+  const queryResult = useGitHubSearchQuery();
+
+  // Sync theme to document root
+  useEffect(() => {
+    const root = document.documentElement;
+    if (theme === 'dark') {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+  }, [theme]);
+
+  // Sync language to i18next & document lang
+  useEffect(() => {
+    if (i18n.language !== language) {
+      void i18n.changeLanguage(language);
+    }
+    document.documentElement.lang = language;
+  }, [language, i18n]);
+
+  return (
+    <TooltipProvider delay={200}>
+      <div className="flex h-screen w-screen overflow-hidden bg-background text-foreground">
+        <Sidebar />
+
+        <main className="flex-1 overflow-y-auto">
+          <div className="mx-auto max-w-5xl px-6 py-7">
+            {activeView === 'search' && (
+              <div className="space-y-4">
+                {/* 1. Lightweight Dimension Tabs */}
+                <nav
+                  aria-label="Search dimensions"
+                  className="flex items-center gap-1 border-b border-border/60 pb-2.5"
+                >
+                  {DIMENSIONS.map((tab) => {
+                    const Icon = tab.icon;
+                    const isActive = dimension === tab.id;
+                    const showLock = tab.id === 'code' && !githubToken.trim();
+
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setDimension(tab.id)}
+                        className={cn(
+                          'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[13px] transition-colors',
+                          isActive
+                            ? 'bg-foreground/10 font-medium text-foreground'
+                            : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground',
+                        )}
+                      >
+                        <Icon className="size-3.5 opacity-80" />
+                        <span>{t(tab.labelKey)}</span>
+                        {showLock && (
+                          <Lock className="size-2.5 text-muted-foreground/70" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </nav>
+
+                {/* 2. Live Syntax-Highlighted Command Bar */}
+                <CommandBar isFetching={queryResult.isFetching} />
+
+                {/* 3. Single Compact Row of High-Frequency Filter Pills + More Filters */}
+                <QuickFilterBar />
+
+                {/* 4. GitHub Search Results List */}
+                <div className="pt-1">
+                  <SearchResults queryResult={queryResult} />
+                </div>
+              </div>
+            )}
+
+            {activeView === 'saved' && <SavedCommandsView />}
+            {activeView === 'bookmarks' && <BookmarksView />}
+          </div>
+        </main>
+
+        <SettingsModal />
+        <CommandPalette />
+      </div>
+    </TooltipProvider>
+  );
+}
