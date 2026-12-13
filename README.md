@@ -11,7 +11,7 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-ESM-3178c6.svg)](https://www.typescriptlang.org)
 [![Tailwind CSS v4](https://img.shields.io/badge/Tailwind_CSS-v4-38bdf8.svg)](https://tailwindcss.com)
 
-[Live Demo (Coming Soon)](#live-demo) · [中文简介](#中文简介) · [Getting Started](#getting-started)
+[Live Demo](https://bfmffg.github.io/octo-prism/) · [中文简介](#中文简介) · [Getting Started](#getting-started)
 
 </div>
 
@@ -25,7 +25,7 @@
 
 ## Live Demo
 
-> **Live Demo:** _Coming soon (Vercel / Cloudflare Pages deployment link placeholder)_
+> **Live Demo:** https://bfmffg.github.io/octo-prism/
 
 ## Highlights
 
