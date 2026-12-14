@@ -107,6 +107,7 @@ interface WorkbenchState {
   order: 'desc' | 'asc';
   page: number;
   rateLimit: RateLimitInfo | null;
+  tokenInvalid: boolean;
   settingsOpen: boolean;
   commandPaletteOpen: boolean;
   syncStatus: SyncStatus;
@@ -135,6 +136,7 @@ interface WorkbenchState {
   hideDefaultPreset: (id: string) => void;
   resetDefaultPresets: () => void;
   setRateLimit: (info: RateLimitInfo) => void;
+  setTokenInvalid: (invalid: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
   setCommandPaletteOpen: (open: boolean) => void;
 
@@ -394,6 +396,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
       order: DEFAULT_PRESET.order,
       page: 1,
       rateLimit: null,
+      tokenInvalid: false,
       settingsOpen: false,
       commandPaletteOpen: false,
       syncStatus: 'idle',
@@ -411,17 +414,20 @@ export const useWorkbenchStore = create<WorkbenchState>()(
         set((s) => ({
           githubToken: cleaned,
           githubUser: cleaned ? s.githubUser : null,
+          tokenInvalid: false,
         }));
       },
       setGithubAuth: (token, user) =>
         set({
           githubToken: token.trim(),
           githubUser: user,
+          tokenInvalid: false,
         }),
       clearGithubAuth: () =>
         set({
           githubToken: '',
           githubUser: null,
+          tokenInvalid: false,
           syncGistId: null,
           autoSyncEnabled: false,
           lastSyncedAt: null,
@@ -557,6 +563,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
       },
 
       setRateLimit: (rateLimit) => set({ rateLimit }),
+      setTokenInvalid: (tokenInvalid) => set({ tokenInvalid }),
       setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
       setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
 
@@ -896,6 +903,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
           set({
             syncStatus: 'error',
             syncError: code,
+            ...(code === 'GIST_AUTH_FAILED' ? { tokenInvalid: true } : {}),
           });
           return false;
         }
@@ -959,6 +967,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
           set({
             syncStatus: 'error',
             syncError: code,
+            ...(code === 'GIST_AUTH_FAILED' ? { tokenInvalid: true } : {}),
           });
           return false;
         }

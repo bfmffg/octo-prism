@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { BookMarked, CircleDot, Users } from 'lucide-react';
 import { cn } from 'cn';
@@ -18,6 +18,7 @@ import {
 } from '@/features/results/SearchResults';
 import {
   fetchAuthenticatedUser,
+  GitHubApiError,
   type SearchDimension,
 } from '@/lib/github-api';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
@@ -42,9 +43,12 @@ export default function App() {
   const githubToken = useWorkbenchStore((s) => s.githubToken);
   const githubUser = useWorkbenchStore((s) => s.githubUser);
   const setGithubAuth = useWorkbenchStore((s) => s.setGithubAuth);
+  const setTokenInvalid = useWorkbenchStore((s) => s.setTokenInvalid);
   const autoSyncEnabled = useWorkbenchStore((s) => s.autoSyncEnabled);
   const lastLocalMutationAt = useWorkbenchStore((s) => s.lastLocalMutationAt);
   const pushToCloudSync = useWorkbenchStore((s) => s.pushToCloudSync);
+
+  const [syntaxOpen, setSyntaxOpen] = useState(false);
 
   const queryResult = useGitHubSearchQuery();
 
@@ -68,13 +72,15 @@ export default function App() {
           setGithubAuth(cleaned, user);
         }
       })
-      .catch(() => {
-        // leave error handling to search queries / settings modal
+      .catch((err) => {
+        if (!cancelled && err instanceof GitHubApiError && err.status === 401) {
+          setTokenInvalid(true);
+        }
       });
     return () => {
       cancelled = true;
     };
-  }, [githubToken, githubUser, setGithubAuth]);
+  }, [githubToken, githubUser, setGithubAuth, setTokenInvalid]);
 
   // Sync theme to document root
   useEffect(() => {
@@ -131,16 +137,18 @@ export default function App() {
                   })}
                 </nav>
 
-                {/* 2. Live Syntax-Highlighted Command Bar */}
+                {/* 2. Natural-Keyword Search Bar + Optional Advanced Syntax Bar */}
                 <CommandBar
                   isFetching={queryResult.isFetching}
                   onForceRefresh={() => {
                     void queryResult.refetch();
                   }}
+                  syntaxOpen={syntaxOpen}
+                  onToggleSyntax={() => setSyntaxOpen((v) => !v)}
                 />
 
-                {/* 3. Single Compact Row of High-Frequency Filter Pills + More Filters */}
-                <QuickFilterBar />
+                {/* 3. Visual Filter Chips + "+ Add Filter" Popover */}
+                <QuickFilterBar onOpenSyntax={() => setSyntaxOpen(true)} />
 
                 {/* 4. GitHub Search Results List */}
                 <div className="pt-1">

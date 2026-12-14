@@ -1,14 +1,17 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   BookmarkPlus,
   Check,
+  Code2,
   Copy,
   CornerDownLeft,
   ExternalLink,
   Loader2,
-  Terminal,
+  Search,
+  X,
 } from 'lucide-react';
+import { cn } from 'cn';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -27,16 +30,24 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { tokenizeQuery } from '@/features/query-builder/query-parser';
+import {
+  extractKeywords,
+  replaceKeywords,
+  tokenizeQuery,
+} from '@/features/query-builder/query-parser';
 import { buildGitHubWebSearchUrl } from '@/lib/github-api';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
 
 export function CommandBar({
   isFetching,
   onForceRefresh,
+  syntaxOpen,
+  onToggleSyntax,
 }: {
   isFetching?: boolean;
   onForceRefresh?: () => void;
+  syntaxOpen: boolean;
+  onToggleSyntax: () => void;
 }) {
   const { t } = useTranslation();
   const dimension = useWorkbenchStore((s) => s.dimension);
@@ -49,6 +60,29 @@ export function CommandBar({
   const executeQuery = useWorkbenchStore((s) => s.executeQuery);
   const saveCommand = useWorkbenchStore((s) => s.saveCommand);
   const commandFolders = useWorkbenchStore((s) => s.commandFolders);
+
+  const parsedKeywords = extractKeywords(query);
+  const [keywordInput, setKeywordInput] = useState(parsedKeywords);
+
+  // Sync keyword input when query changes externally (presets, saved searches, syntax mode, dimension switch)
+  useEffect(() => {
+    setKeywordInput((prev) => (prev.trim() === parsedKeywords ? prev : parsedKeywords));
+  }, [parsedKeywords]);
+
+  const handleKeywordChange = (nextVal: string) => {
+    setKeywordInput(nextVal);
+    setQuery(replaceKeywords(query, nextVal));
+  };
+
+  const handleClearKeyword = () => {
+    setKeywordInput('');
+    const nextQuery = replaceKeywords(query, '');
+    if (nextQuery.trim()) {
+      executeQuery(nextQuery);
+    } else {
+      setQuery('');
+    }
+  };
 
   const handleRun = () => {
     const trimmed = query.trim();
@@ -67,13 +101,13 @@ export function CommandBar({
   const [savedToast, setSavedToast] = useState(false);
 
   const highlightRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const syntaxInputRef = useRef<HTMLInputElement>(null);
 
   const tokens = tokenizeQuery(query);
 
-  const handleScroll = () => {
-    if (highlightRef.current && inputRef.current) {
-      highlightRef.current.scrollLeft = inputRef.current.scrollLeft;
+  const handleSyntaxScroll = () => {
+    if (highlightRef.current && syntaxInputRef.current) {
+      highlightRef.current.scrollLeft = syntaxInputRef.current.scrollLeft;
     }
   };
 
@@ -113,153 +147,229 @@ export function CommandBar({
     setTimeout(() => setSavedToast(false), 1800);
   };
 
+  const placeholder =
+    dimension === 'repositories'
+      ? t('commandBar.placeholderRepos')
+      : dimension === 'issues'
+        ? t('commandBar.placeholderIssues')
+        : t('commandBar.placeholderUsers');
+
   return (
     <>
-      <div className="group relative flex items-center gap-2 rounded-xl border border-border/70 bg-card/60 px-3 py-2 transition-colors focus-within:border-foreground/30 focus-within:bg-card">
-        <Terminal className="size-4 shrink-0 text-muted-foreground/80" />
+      <div className="space-y-2">
+        {/* Main Natural-Keyword Search Bar */}
+        <div className="group relative flex items-center gap-2 rounded-xl border border-border/70 bg-card/60 px-3 py-2 transition-colors focus-within:border-foreground/30 focus-within:bg-card">
+          <Search className="size-4 shrink-0 text-muted-foreground/80" />
 
-        {/* Syntax-highlighted editable input container */}
-        <div className="relative h-7 flex-1 overflow-hidden">
-          <div
-            ref={highlightRef}
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 flex items-center overflow-hidden whitespace-pre font-mono text-[13px] leading-7 tracking-normal"
-          >
-            {query.length === 0 ? (
-              <span className="font-sans text-[13px] text-muted-foreground/60">
-                {t('commandBar.placeholder')}
-              </span>
-            ) : (
-              tokens.map((tok, idx) => {
-                if (tok.type === 'whitespace') {
-                  return <span key={idx}>{tok.raw}</span>;
+          <div className="relative flex h-7 flex-1 items-center">
+            <input
+              type="text"
+              value={keywordInput}
+              onChange={(e) => handleKeywordChange(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  handleRun();
                 }
-                if (tok.type === 'qualifier') {
-                  return (
-                    <span key={idx}>
-                      {tok.negated && (
-                        <span className="text-rose-500 dark:text-rose-400">-</span>
-                      )}
-                      <span className="text-sky-600 dark:text-sky-400">{tok.key}</span>
-                      <span className="text-muted-foreground/70">:</span>
-                      <span className="text-amber-700 dark:text-amber-300">{tok.value}</span>
-                    </span>
-                  );
-                }
-                return (
-                  <span key={idx} className="text-foreground">
-                    {tok.raw}
-                  </span>
-                );
-              })
+              }}
+              placeholder={placeholder}
+              autoComplete="off"
+              aria-label={placeholder}
+              className="h-full w-full bg-transparent text-[13.5px] text-foreground outline-none placeholder:text-muted-foreground/60"
+            />
+            {keywordInput.length > 0 && (
+              <button
+                type="button"
+                onClick={handleClearKeyword}
+                aria-label="Clear keyword"
+                className="ml-1 rounded-md p-1 text-muted-foreground/70 transition-colors hover:bg-muted hover:text-foreground"
+              >
+                <X className="size-3.5" />
+              </button>
             )}
           </div>
 
-          <input
-            ref={inputRef}
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onScroll={handleScroll}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                handleRun();
-              }
-            }}
-            spellCheck={false}
-            autoComplete="off"
-            aria-label={t('commandBar.placeholder')}
-            className="relative z-10 h-full w-full bg-transparent font-mono text-[13px] leading-7 tracking-normal text-transparent caret-foreground outline-none selection:bg-foreground/15"
-          />
+          {/* Right icon actions */}
+          <div className="flex shrink-0 items-center gap-1 border-l border-border/60 pl-2">
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    onClick={onToggleSyntax}
+                    aria-expanded={syntaxOpen}
+                    className={cn(
+                      'text-muted-foreground hover:text-foreground',
+                      syntaxOpen && 'bg-foreground/10 text-foreground',
+                    )}
+                  >
+                    <Code2 className="size-3.5" />
+                  </Button>
+                }
+              />
+              <TooltipContent>{t('commandBar.toggleSyntax')}</TooltipContent>
+            </Tooltip>
+
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    onClick={handleOpenGitHub}
+                    disabled={!query.trim()}
+                    className="text-muted-foreground hover:text-foreground"
+                  >
+                    <ExternalLink className="size-3.5" />
+                  </Button>
+                }
+              />
+              <TooltipContent>{t('commandBar.openGitHub')}</TooltipContent>
+            </Tooltip>
+
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    onClick={handleOpenSaveDialog}
+                    disabled={!query.trim()}
+                    className="text-muted-foreground hover:text-foreground"
+                  >
+                    {savedToast ? (
+                      <Check className="size-3.5 text-emerald-500" />
+                    ) : (
+                      <BookmarkPlus className="size-3.5" />
+                    )}
+                  </Button>
+                }
+              />
+              <TooltipContent>
+                {savedToast ? t('commandBar.savedSuccess') : t('commandBar.saveCommand')}
+              </TooltipContent>
+            </Tooltip>
+
+            <Button
+              type="button"
+              size="sm"
+              onClick={handleRun}
+              disabled={!query.trim() || isFetching}
+              className="ml-1 h-7 gap-1.5 rounded-lg px-2.5 text-xs font-medium"
+            >
+              <span>{t('commandBar.run')}</span>
+              {isFetching ? (
+                <Loader2 className="size-3 animate-spin" />
+              ) : (
+                <CornerDownLeft className="size-3 opacity-75" />
+              )}
+            </Button>
+          </div>
         </div>
 
-        {/* Right icon actions */}
-        <div className="flex shrink-0 items-center gap-1 border-l border-border/60 pl-2">
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  onClick={handleCopy}
-                  disabled={!query.trim()}
-                  className="text-muted-foreground hover:text-foreground"
-                >
-                  {copied ? (
-                    <Check className="size-3.5 text-emerald-500" />
-                  ) : (
-                    <Copy className="size-3.5" />
-                  )}
-                </Button>
-              }
-            />
-            <TooltipContent>
-              {copied ? t('commandBar.copied') : t('commandBar.copy')}
-            </TooltipContent>
-          </Tooltip>
+        {/* Collapsible Bidirectional Advanced Syntax Bar */}
+        {syntaxOpen && (
+          <div className="flex items-center gap-2 rounded-xl border border-border/60 bg-muted/30 px-3 py-1.5 transition-colors focus-within:border-foreground/30 focus-within:bg-card/80">
+            <div className="flex shrink-0 items-center gap-1.5 border-r border-border/60 pr-2.5 text-[11px] text-muted-foreground">
+              <Code2 className="size-3.5 opacity-80" />
+              <span className="font-medium">{t('commandBar.syntaxLabel')}</span>
+            </div>
 
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  onClick={handleOpenGitHub}
-                  disabled={!query.trim()}
-                  className="text-muted-foreground hover:text-foreground"
-                >
-                  <ExternalLink className="size-3.5" />
-                </Button>
-              }
-            />
-            <TooltipContent>{t('commandBar.openGitHub')}</TooltipContent>
-          </Tooltip>
+            {/* Syntax-highlighted editable input container */}
+            <div className="relative h-6 flex-1 overflow-hidden">
+              <div
+                ref={highlightRef}
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 flex items-center overflow-hidden whitespace-pre font-mono text-[12px] leading-6 tracking-normal"
+              >
+                {query.length === 0 ? (
+                  <span className="font-sans text-[12px] text-muted-foreground/60">
+                    {t('commandBar.syntaxPlaceholder')}
+                  </span>
+                ) : (
+                  tokens.map((tok, idx) => {
+                    if (tok.type === 'whitespace') {
+                      return <span key={idx}>{tok.raw}</span>;
+                    }
+                    if (tok.type === 'qualifier') {
+                      return (
+                        <span key={idx}>
+                          {tok.negated && (
+                            <span className="text-rose-500 dark:text-rose-400">-</span>
+                          )}
+                          <span className="text-sky-600 dark:text-sky-400">{tok.key}</span>
+                          <span className="text-muted-foreground/70">:</span>
+                          <span className="text-amber-700 dark:text-amber-300">
+                            {tok.value}
+                          </span>
+                        </span>
+                      );
+                    }
+                    return (
+                      <span key={idx} className="text-foreground">
+                        {tok.raw}
+                      </span>
+                    );
+                  })
+                )}
+              </div>
 
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  onClick={handleOpenSaveDialog}
-                  disabled={!query.trim()}
-                  className="text-muted-foreground hover:text-foreground"
-                >
-                  {savedToast ? (
-                    <Check className="size-3.5 text-emerald-500" />
-                  ) : (
-                    <BookmarkPlus className="size-3.5" />
-                  )}
-                </Button>
-              }
-            />
-            <TooltipContent>
-              {savedToast ? t('commandBar.savedSuccess') : t('commandBar.saveCommand')}
-            </TooltipContent>
-          </Tooltip>
+              <input
+                ref={syntaxInputRef}
+                type="text"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onScroll={handleSyntaxScroll}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleRun();
+                  }
+                }}
+                spellCheck={false}
+                autoComplete="off"
+                aria-label={t('commandBar.syntaxLabel')}
+                className="relative z-10 h-full w-full bg-transparent font-mono text-[12px] leading-6 tracking-normal text-transparent caret-foreground outline-none selection:bg-foreground/15"
+              />
+            </div>
 
-          <Button
-            type="button"
-            size="sm"
-            onClick={handleRun}
-            disabled={!query.trim() || isFetching}
-            className="ml-1 h-7 gap-1.5 rounded-lg px-2.5 text-xs font-medium"
-          >
-            <span>{t('commandBar.run')}</span>
-            {isFetching ? (
-              <Loader2 className="size-3 animate-spin" />
-            ) : (
-              <CornerDownLeft className="size-3 opacity-75" />
-            )}
-          </Button>
-        </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <span className="hidden text-[10.5px] text-muted-foreground/70 sm:inline">
+                {t('commandBar.syntaxHint')}
+              </span>
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-xs"
+                      onClick={handleCopy}
+                      disabled={!query.trim()}
+                      className="text-muted-foreground hover:text-foreground"
+                    >
+                      {copied ? (
+                        <Check className="size-3 text-emerald-500" />
+                      ) : (
+                        <Copy className="size-3" />
+                      )}
+                    </Button>
+                  }
+                />
+                <TooltipContent>
+                  {copied ? t('commandBar.copied') : t('commandBar.copy')}
+                </TooltipContent>
+              </Tooltip>
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* Save command dialog */}
+      {/* Save search dialog */}
       <Dialog open={saveDialogOpen} onOpenChange={setSaveDialogOpen}>
         <DialogContent className="sm:max-w-md">
           <form onSubmit={handleSaveConfirm} className="space-y-4">

@@ -3,11 +3,11 @@ import { Command } from 'cmdk';
 import { useTranslation } from 'react-i18next';
 import {
   Flame,
+  FolderSearch,
   Languages,
   Search,
   Settings,
   SunMoon,
-  TerminalSquare,
 } from 'lucide-react';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { PRESET_SCENARIOS } from '@/features/presets/presets';
@@ -110,7 +110,7 @@ export function CommandPalette() {
                     className="flex cursor-pointer items-center justify-between rounded-lg px-2.5 py-2 text-xs text-foreground aria-selected:bg-muted"
                   >
                     <span className="flex items-center gap-2">
-                      <TerminalSquare className="size-3.5 text-muted-foreground" />
+                      <FolderSearch className="size-3.5 text-muted-foreground" />
                       <span>{cmd.title}</span>
                     </span>
                     <span className="max-w-[200px] truncate font-mono text-[11px] text-muted-foreground">

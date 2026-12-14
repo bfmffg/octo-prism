@@ -1,4 +1,5 @@
 import { getRelativeDateISO } from '@/lib/date';
+import type { SearchDimension } from '@/lib/github-api';
 
 export interface QualifierToken {
   type: 'qualifier';
@@ -417,4 +418,269 @@ export function appendLabelQualifier(query: string, label: string): string {
   if (alreadyExists) return query;
   const formatted = formatQualifierValue(cleaned);
   return normalizeSpacing([...tokens.filter((t) => t.type !== 'whitespace').map((t) => t.raw), `label:${formatted}`]);
+}
+
+/**
+ * Extracts only the natural-language keywords (non-qualifier tokens) from a query.
+ */
+export function extractKeywords(query: string): string {
+  const tokens = tokenizeQuery(query);
+  return tokens
+    .filter((t): t is KeywordToken => t.type === 'keyword')
+    .map((t) => t.raw)
+    .join(' ');
+}
+
+/**
+ * Replaces the natural-language keywords in a query while preserving all qualifier tokens
+ * in their original order.
+ */
+export function replaceKeywords(query: string, keywords: string): string {
+  const tokens = tokenizeQuery(query);
+  const qualifiers = tokens
+    .filter((t): t is QualifierToken => t.type === 'qualifier')
+    .map((t) => t.raw);
+  const trimmedKeywords = keywords.trim();
+  if (!trimmedKeywords) {
+    return normalizeSpacing(qualifiers);
+  }
+  return normalizeSpacing([trimmedKeywords, ...qualifiers]);
+}
+
+/**
+ * Removes a single topic qualifier (case-insensitive).
+ */
+export function removeTopicQualifier(query: string, topic: string): string {
+  const targetLower = topic.trim().toLowerCase();
+  const tokens = tokenizeQuery(query);
+  const kept: string[] = [];
+
+  for (const t of tokens) {
+    if (t.type === 'whitespace') continue;
+    if (
+      t.type === 'qualifier' &&
+      !t.negated &&
+      t.key === 'topic' &&
+      stripQuotes(t.value).toLowerCase() === targetLower
+    ) {
+      continue;
+    }
+    kept.push(t.raw);
+  }
+
+  return normalizeSpacing(kept);
+}
+
+/**
+ * Removes a single label (case-insensitive), handling both standalone `label:foo`
+ * and comma-separated `label:"good first issue",bounty`.
+ */
+export function removeLabelQualifier(query: string, label: string): string {
+  const targetLower = label.trim().toLowerCase();
+  const tokens = tokenizeQuery(query);
+  const kept: string[] = [];
+
+  for (const t of tokens) {
+    if (t.type === 'whitespace') continue;
+    if (t.type === 'qualifier' && !t.negated && t.key === 'label') {
+      const remaining = t.value
+        .split(',')
+        .map((part) => stripQuotes(part.trim()))
+        .filter((part) => part && part.toLowerCase() !== targetLower);
+      if (remaining.length > 0) {
+        const formatted = formatLabelsQualifierValue(remaining.join(','));
+        if (formatted) kept.push(`label:${formatted}`);
+      }
+      continue;
+    }
+    kept.push(t.raw);
+  }
+
+  return normalizeSpacing(kept);
+}
+
+/**
+ * Removes the first occurrence of an exact raw token (case-insensitive).
+ */
+export function removeExactToken(query: string, rawToken: string): string {
+  const targetLower = rawToken.trim().toLowerCase();
+  const tokens = tokenizeQuery(query);
+  const kept: string[] = [];
+  let removed = false;
+
+  for (const t of tokens) {
+    if (t.type === 'whitespace') continue;
+    if (!removed && t.raw.toLowerCase() === targetLower) {
+      removed = true;
+      continue;
+    }
+    kept.push(t.raw);
+  }
+
+  return normalizeSpacing(kept);
+}
+
+/**
+ * Formats a GitHub numeric range qualifier value (e.g. `>1000`, `100..500`, `<=50`)
+ * into a clean human-readable string (e.g. `> 1,000`, `100 – 500`, `≤ 50`).
+ */
+export function formatRangeDisplay(raw: string): string {
+  const cleaned = raw.trim();
+  const formatNum = (n: string) => {
+    const parsed = Number(n);
+    return Number.isFinite(parsed) ? parsed.toLocaleString('en-US') : n;
+  };
+
+  const between = /^(\d+)\.\.(\d+)$/.exec(cleaned);
+  if (between) return `${formatNum(between[1])} – ${formatNum(between[2])}`;
+
+  const gte = /^>=(\d+)$/.exec(cleaned);
+  if (gte) return `≥ ${formatNum(gte[1])}`;
+
+  const gt = /^>(\d+)$/.exec(cleaned);
+  if (gt) return `> ${formatNum(gt[1])}`;
+
+  const lte = /^<=(\d+)$/.exec(cleaned);
+  if (lte) return `≤ ${formatNum(lte[1])}`;
+
+  const lt = /^<(\d+)$/.exec(cleaned);
+  if (lt) return `< ${formatNum(lt[1])}`;
+
+  if (/^\d+$/.test(cleaned)) return formatNum(cleaned);
+  return cleaned;
+}
+
+export type FilterChipKind =
+  | 'language'
+  | 'stars'
+  | 'created'
+  | 'pushed'
+  | 'license'
+  | 'topic'
+  | 'excludeArchived'
+  | 'excludeForks'
+  | 'issueType'
+  | 'issueState'
+  | 'label'
+  | 'unassigned'
+  | 'noLinkedPr'
+  | 'comments'
+  | 'userType'
+  | 'location'
+  | 'followers'
+  | 'repos'
+  | 'raw';
+
+export interface VisualFilterChip {
+  id: string;
+  kind: FilterChipKind;
+  value: string;
+  raw: string;
+  timePreset?: TimeRangePreset;
+}
+
+/**
+ * Parses a canonical GitHub search query into an ordered list of structured visual filter chips
+ * for the active dimension. Unrecognized or negated rare qualifiers are preserved as `raw` chips
+ * so advanced syntax is never silently dropped.
+ */
+export function parseVisualChips(
+  query: string,
+  dimension: SearchDimension,
+): VisualFilterChip[] {
+  const tokens = tokenizeQuery(query);
+  const chips: VisualFilterChip[] = [];
+  const seenSingletons = new Set<string>();
+  let idx = 0;
+
+  const pushUnique = (kind: FilterChipKind, value: string, raw: string, timePreset?: TimeRangePreset) => {
+    if (seenSingletons.has(kind)) {
+      chips.push({ id: `raw-${idx++}`, kind: 'raw', value: raw, raw });
+      return;
+    }
+    seenSingletons.add(kind);
+    chips.push({ id: `${kind}-${idx++}`, kind, value, raw, timePreset });
+  };
+
+  for (const t of tokens) {
+    if (t.type !== 'qualifier') continue;
+    const valLower = t.value.toLowerCase();
+
+    if (dimension === 'repositories') {
+      if (!t.negated && t.key === 'language') {
+        pushUnique('language', stripQuotes(t.value), t.raw);
+      } else if (!t.negated && t.key === 'stars') {
+        pushUnique('stars', t.value, t.raw);
+      } else if (!t.negated && t.key === 'created') {
+        pushUnique('created', t.value, t.raw, inferTimeRangeFromQualifier(t.value));
+      } else if (!t.negated && t.key === 'pushed') {
+        pushUnique('pushed', t.value, t.raw, inferTimeRangeFromQualifier(t.value));
+      } else if (!t.negated && t.key === 'license') {
+        pushUnique('license', stripQuotes(t.value).toLowerCase(), t.raw);
+      } else if (!t.negated && t.key === 'topic') {
+        chips.push({
+          id: `topic-${idx++}`,
+          kind: 'topic',
+          value: stripQuotes(t.value),
+          raw: t.raw,
+        });
+      } else if (!t.negated && t.key === 'archived' && valLower === 'false') {
+        pushUnique('excludeArchived', 'false', t.raw);
+      } else if (!t.negated && t.key === 'fork' && valLower === 'false') {
+        pushUnique('excludeForks', 'false', t.raw);
+      } else {
+        chips.push({ id: `raw-${idx++}`, kind: 'raw', value: t.raw, raw: t.raw });
+      }
+    } else if (dimension === 'issues') {
+      if (!t.negated && t.key === 'is' && (valLower === 'issue' || valLower === 'pr')) {
+        pushUnique('issueType', valLower, t.raw);
+      } else if (
+        !t.negated &&
+        (t.key === 'is' || t.key === 'state') &&
+        (valLower === 'open' || valLower === 'closed')
+      ) {
+        pushUnique('issueState', valLower, t.raw);
+      } else if (!t.negated && t.key === 'label') {
+        const items = t.value
+          .split(',')
+          .map((s) => stripQuotes(s.trim()))
+          .filter(Boolean);
+        for (const item of items) {
+          chips.push({
+            id: `label-${idx++}`,
+            kind: 'label',
+            value: item,
+            raw: t.raw,
+          });
+        }
+      } else if (!t.negated && t.key === 'no' && valLower === 'assignee') {
+        pushUnique('unassigned', 'assignee', t.raw);
+      } else if (t.negated && t.key === 'linked' && valLower === 'pr') {
+        pushUnique('noLinkedPr', 'pr', t.raw);
+      } else if (!t.negated && t.key === 'comments') {
+        pushUnique('comments', t.value, t.raw);
+      } else if (!t.negated && t.key === 'created') {
+        pushUnique('created', t.value, t.raw, inferTimeRangeFromQualifier(t.value));
+      } else {
+        chips.push({ id: `raw-${idx++}`, kind: 'raw', value: t.raw, raw: t.raw });
+      }
+    } else {
+      // users
+      if (!t.negated && t.key === 'type' && (valLower === 'user' || valLower === 'org')) {
+        pushUnique('userType', valLower, t.raw);
+      } else if (!t.negated && t.key === 'location') {
+        pushUnique('location', stripQuotes(t.value), t.raw);
+      } else if (!t.negated && t.key === 'followers') {
+        pushUnique('followers', t.value, t.raw);
+      } else if (!t.negated && t.key === 'repos') {
+        pushUnique('repos', t.value, t.raw);
+      } else if (!t.negated && t.key === 'language') {
+        pushUnique('language', stripQuotes(t.value), t.raw);
+      } else {
+        chips.push({ id: `raw-${idx++}`, kind: 'raw', value: t.raw, raw: t.raw });
+      }
+    }
+  }
+
+  return chips;
 }

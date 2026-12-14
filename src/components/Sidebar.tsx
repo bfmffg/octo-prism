@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
+  AlertCircle,
   Bookmark,
   BookmarkCheck,
   Flame,
+  FolderSearch,
   Languages,
   Moon,
   PanelLeftClose,
@@ -15,7 +17,6 @@ import {
   Settings,
   Sparkles,
   Sun,
-  TerminalSquare,
   Trash2,
   Users,
 } from 'lucide-react';
@@ -69,6 +70,7 @@ export function Sidebar() {
   const rateLimit = useWorkbenchStore((s) => s.rateLimit);
   const githubToken = useWorkbenchStore((s) => s.githubToken);
   const githubUser = useWorkbenchStore((s) => s.githubUser);
+  const tokenInvalid = useWorkbenchStore((s) => s.tokenInvalid);
   const autoSyncEnabled = useWorkbenchStore((s) => s.autoSyncEnabled);
   const syncStatus = useWorkbenchStore((s) => s.syncStatus);
   const theme = useWorkbenchStore((s) => s.theme);
@@ -87,13 +89,15 @@ export function Sidebar() {
     hiddenPresetIds.length > 0 || Object.keys(presetOverrides).length > 0;
 
   const isAuthed = Boolean(githubToken.trim());
-  const rateStatusColor = !rateLimit
-    ? 'bg-muted-foreground/50'
-    : rateLimit.remaining === 0
-      ? 'bg-rose-500'
-      : rateLimit.remaining <= 3
-        ? 'bg-amber-500'
-        : 'bg-emerald-500';
+  const rateStatusColor = tokenInvalid
+    ? 'bg-rose-500'
+    : !rateLimit
+      ? 'bg-muted-foreground/50'
+      : rateLimit.remaining === 0
+        ? 'bg-rose-500'
+        : rateLimit.remaining <= 3
+          ? 'bg-amber-500'
+          : 'bg-emerald-500';
 
   return (
     <>
@@ -306,7 +310,7 @@ export function Sidebar() {
             <NavRow
               collapsed={sidebarCollapsed}
               active={activeView === 'saved'}
-              icon={TerminalSquare}
+              icon={FolderSearch}
               label={t('sidebar.savedCommands')}
               count={savedCommandsCount}
               onClick={() => setActiveView('saved')}
@@ -334,6 +338,7 @@ export function Sidebar() {
                     onClick={() => setSettingsOpen(true)}
                     className={cn(
                       'flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-muted/60',
+                      tokenInvalid && 'border border-destructive/30 bg-destructive/5 hover:bg-destructive/10',
                       sidebarCollapsed && 'justify-center px-0',
                     )}
                   >
@@ -341,17 +346,38 @@ export function Sidebar() {
                       <img
                         src={githubUser.avatar_url}
                         alt={githubUser.login}
-                        className="size-5 rounded-full border border-border/60"
+                        className={cn(
+                          'size-5 rounded-full border border-border/60',
+                          tokenInvalid && 'opacity-70 grayscale',
+                        )}
                       />
-                      <span className="absolute -right-0.5 -bottom-0.5 size-2 rounded-full border border-sidebar bg-emerald-500" />
+                      <span
+                        className={cn(
+                          'absolute -right-0.5 -bottom-0.5 size-2 rounded-full border border-sidebar',
+                          tokenInvalid ? 'bg-rose-500' : 'bg-emerald-500',
+                        )}
+                      />
                     </div>
                     {!sidebarCollapsed && (
                       <span className="flex min-w-0 flex-1 items-center justify-between gap-1.5">
-                        <span className="truncate font-mono text-xs text-foreground/90">
+                        <span
+                          className={cn(
+                            'truncate font-mono text-xs',
+                            tokenInvalid ? 'text-destructive' : 'text-foreground/90',
+                          )}
+                        >
                           @{githubUser.login}
                         </span>
-                        {autoSyncEnabled && syncStatus === 'syncing' && (
-                          <RefreshCw className="size-3 shrink-0 animate-spin text-muted-foreground" />
+                        {tokenInvalid ? (
+                          <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-destructive/15 px-1.5 py-0.5 text-[10px] font-medium text-destructive">
+                            <AlertCircle className="size-2.5" />
+                            <span>{t('settings.tokenExpiredBadge')}</span>
+                          </span>
+                        ) : (
+                          autoSyncEnabled &&
+                          syncStatus === 'syncing' && (
+                            <RefreshCw className="size-3 shrink-0 animate-spin text-muted-foreground" />
+                          )
                         )}
                       </span>
                     )}
@@ -359,7 +385,10 @@ export function Sidebar() {
                 }
               />
               <TooltipContent side="right">
-                @{githubUser.login} · {t('settings.connectedBadge')}
+                @{githubUser.login} ·{' '}
+                {tokenInvalid
+                  ? t('settings.tokenExpiredBadge')
+                  : t('settings.connectedBadge')}
               </TooltipContent>
             </Tooltip>
           )}
@@ -392,7 +421,11 @@ export function Sidebar() {
             />
             <TooltipContent side="right" className="space-y-0.5">
               <div>
-                {isAuthed ? t('sidebar.rateLimitAuthed') : t('sidebar.rateLimitAnon')}
+                {tokenInvalid
+                  ? t('sidebar.rateLimitExpired')
+                  : isAuthed
+                    ? t('sidebar.rateLimitAuthed')
+                    : t('sidebar.rateLimitAnon')}
               </div>
               {rateLimit && (
                 <div className="text-[11px] opacity-80">

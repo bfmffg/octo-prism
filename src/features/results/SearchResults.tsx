@@ -77,23 +77,40 @@ export function useGitHubSearchQuery() {
   const page = useWorkbenchStore((s) => s.page);
   const githubToken = useWorkbenchStore((s) => s.githubToken);
   const setRateLimit = useWorkbenchStore((s) => s.setRateLimit);
+  const setTokenInvalid = useWorkbenchStore((s) => s.setTokenInvalid);
 
   const trimmedToken = githubToken.trim();
 
   return useQuery({
     queryKey: ['github-search', dimension, executedQuery, sort, order, page, trimmedToken],
-    queryFn: ({ signal }) =>
-      searchGitHub({
-        dimension,
-        query: executedQuery,
-        sort,
-        order,
-        page,
-        perPage: 20,
-        token: trimmedToken,
-        signal,
-        onRateLimit: setRateLimit,
-      }),
+    queryFn: async ({ signal }) => {
+      try {
+        const res = await searchGitHub({
+          dimension,
+          query: executedQuery,
+          sort,
+          order,
+          page,
+          perPage: 20,
+          token: trimmedToken,
+          signal,
+          onRateLimit: setRateLimit,
+        });
+        if (trimmedToken) {
+          setTokenInvalid(false);
+        }
+        return res;
+      } catch (err) {
+        if (
+          trimmedToken &&
+          err instanceof GitHubApiError &&
+          (err.status === 401 || err.isAuthRequired)
+        ) {
+          setTokenInvalid(true);
+        }
+        throw err;
+      }
+    },
     enabled: Boolean(executedQuery.trim()),
     staleTime: 1000 * 60 * 5,
     gcTime: 1000 * 60 * 15,
@@ -115,7 +132,7 @@ export function SearchResults({
   const page = useWorkbenchStore((s) => s.page);
   const setPage = useWorkbenchStore((s) => s.setPage);
   const setSettingsOpen = useWorkbenchStore((s) => s.setSettingsOpen);
-  const setGithubToken = useWorkbenchStore((s) => s.setGithubToken);
+  const clearGithubAuth = useWorkbenchStore((s) => s.clearGithubAuth);
 
   if (!executedQuery.trim()) {
     return (
@@ -186,7 +203,7 @@ export function SearchResults({
                 size="sm"
                 variant="outline"
                 className="h-8 rounded-lg px-3 text-xs"
-                onClick={() => setGithubToken('')}
+                onClick={() => clearGithubAuth()}
               >
                 {t('results.authErrorClear')}
               </Button>

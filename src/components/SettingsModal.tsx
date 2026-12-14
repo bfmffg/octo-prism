@@ -61,6 +61,7 @@ export function SettingsModal() {
   const setSettingsOpen = useWorkbenchStore((s) => s.setSettingsOpen);
   const githubToken = useWorkbenchStore((s) => s.githubToken);
   const githubUser = useWorkbenchStore((s) => s.githubUser);
+  const tokenInvalid = useWorkbenchStore((s) => s.tokenInvalid);
   const setGithubAuth = useWorkbenchStore((s) => s.setGithubAuth);
   const clearGithubAuth = useWorkbenchStore((s) => s.clearGithubAuth);
   const setRateLimit = useWorkbenchStore((s) => s.setRateLimit);
@@ -126,7 +127,8 @@ export function SettingsModal() {
 
   useEffect(() => {
     if (settingsOpen) {
-      setTokenInput(useWorkbenchStore.getState().githubToken);
+      const state = useWorkbenchStore.getState();
+      setTokenInput(state.tokenInvalid ? '' : state.githubToken);
       setShowToken(false);
       setVerifying(false);
       setConfirmRestore(false);
@@ -302,7 +304,7 @@ export function SettingsModal() {
                 <KeyRound className="size-3.5 text-muted-foreground" />
                 {t('settings.tokenLabel')}
               </label>
-              {!isConnectedProfile && (
+              {(!isConnectedProfile || tokenInvalid) && (
                 <div className="flex items-center gap-2.5 text-[11px]">
                   <a
                     href={GITHUB_TOKEN_CREATE_URL}
@@ -327,49 +329,82 @@ export function SettingsModal() {
               )}
             </div>
 
-            {isConnectedProfile && githubUser ? (
-              <div className="flex items-center justify-between gap-3 rounded-lg border border-border/70 bg-muted/30 px-3 py-2.5">
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <div className="relative shrink-0">
-                    <img
-                      src={githubUser.avatar_url}
-                      alt={githubUser.login}
-                      className="size-8 rounded-full border border-border/60"
-                    />
-                    <span className="absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-popover bg-emerald-500" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <a
-                        href={githubUser.html_url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="truncate text-xs font-medium text-foreground hover:underline underline-offset-4"
-                      >
-                        {githubUser.name || `@${githubUser.login}`}
-                      </a>
-                      <span className="rounded-full border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
-                        {t('settings.connectedBadge')}
-                      </span>
+            {isConnectedProfile && githubUser && (
+              <div
+                className={cn(
+                  'space-y-2 rounded-lg border px-3 py-2.5',
+                  tokenInvalid
+                    ? 'border-destructive/40 bg-destructive/5'
+                    : 'border-border/70 bg-muted/30',
+                )}
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <div className="relative shrink-0">
+                      <img
+                        src={githubUser.avatar_url}
+                        alt={githubUser.login}
+                        className={cn(
+                          'size-8 rounded-full border border-border/60',
+                          tokenInvalid && 'opacity-70 grayscale',
+                        )}
+                      />
+                      <span
+                        className={cn(
+                          'absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-popover',
+                          tokenInvalid ? 'bg-rose-500' : 'bg-emerald-500',
+                        )}
+                      />
                     </div>
-                    <p className="truncate font-mono text-[11px] text-muted-foreground">
-                      @{githubUser.login}
-                    </p>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <a
+                          href={githubUser.html_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="truncate text-xs font-medium text-foreground hover:underline underline-offset-4"
+                        >
+                          {githubUser.name || `@${githubUser.login}`}
+                        </a>
+                        {tokenInvalid ? (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-destructive/30 bg-destructive/10 px-1.5 py-0.5 text-[10px] font-medium text-destructive">
+                            <AlertCircle className="size-2.5" />
+                            {t('settings.tokenExpiredBadge')}
+                          </span>
+                        ) : (
+                          <span className="rounded-full border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+                            {t('settings.connectedBadge')}
+                          </span>
+                        )}
+                      </div>
+                      <p className="truncate font-mono text-[11px] text-muted-foreground">
+                        @{githubUser.login}
+                      </p>
+                    </div>
                   </div>
+
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={handleDisconnect}
+                    className="h-7 shrink-0 gap-1.5 rounded-lg border-border/60 px-2.5 text-xs text-muted-foreground hover:text-destructive"
+                  >
+                    <LogOut className="size-3" />
+                    {t('settings.disconnectToken')}
+                  </Button>
                 </div>
 
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={handleDisconnect}
-                  className="h-7 shrink-0 gap-1.5 rounded-lg border-border/60 px-2.5 text-xs text-muted-foreground hover:text-destructive"
-                >
-                  <LogOut className="size-3" />
-                  {t('settings.disconnectToken')}
-                </Button>
+                {tokenInvalid && (
+                  <p className="flex items-start gap-1.5 text-[11px] leading-relaxed text-destructive">
+                    <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
+                    <span>{t('settings.tokenExpiredHint')}</span>
+                  </p>
+                )}
               </div>
-            ) : (
+            )}
+
+            {(!isConnectedProfile || tokenInvalid) && (
               <form onSubmit={handleSaveToken} className="space-y-2.5">
                 <div className="flex items-center gap-2">
                   <div className="relative flex-1">
@@ -404,7 +439,7 @@ export function SettingsModal() {
                     {verifying && <Loader2 className="size-3 animate-spin" />}
                     {verifying ? t('settings.tokenVerifying') : t('settings.saveToken')}
                   </Button>
-                  {isAuthed && (
+                  {isAuthed && !isConnectedProfile && (
                     <Button
                       type="button"
                       variant="outline"
@@ -477,8 +512,17 @@ export function SettingsModal() {
               <div className="text-xs font-medium text-foreground">
                 {t('settings.rateLimitSection')}
               </div>
-              <div className="text-[11px] text-muted-foreground">
-                {isAuthed ? t('sidebar.rateLimitAuthed') : t('sidebar.rateLimitAnon')}
+              <div
+                className={cn(
+                  'text-[11px]',
+                  tokenInvalid ? 'text-destructive' : 'text-muted-foreground',
+                )}
+              >
+                {tokenInvalid
+                  ? t('sidebar.rateLimitExpired')
+                  : isAuthed
+                    ? t('sidebar.rateLimitAuthed')
+                    : t('sidebar.rateLimitAnon')}
               </div>
             </div>
             <div className="text-right">
