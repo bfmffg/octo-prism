@@ -24,6 +24,9 @@ dist-ssr
 # Local workbench backups
 octoprism-backup-*.json
 
+# Generated demo videos (large binaries)
+docs/videos/
+
 # TypeScript cache
 *.tsbuildinfo
 
