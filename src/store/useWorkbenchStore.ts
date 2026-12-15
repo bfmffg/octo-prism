@@ -116,7 +116,7 @@ interface WorkbenchState {
   rateLimit: RateLimitInfo | null;
   tokenInvalid: boolean;
   settingsOpen: boolean;
-  settingsFocusSection: 'general' | 'ai';
+  settingsFocusSection: 'general' | 'github' | 'ai';
   commandPaletteOpen: boolean;
 
   // BYOK AI runtime state (strictly isolated in octoprism_ai_* storage; NEVER synced to Gist or exported in backups)
@@ -152,6 +152,7 @@ interface WorkbenchState {
   setRateLimit: (info: RateLimitInfo) => void;
   setTokenInvalid: (invalid: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
+  openSettingsToGitHub: () => void;
   openSettingsToAi: () => void;
   setCommandPaletteOpen: (open: boolean) => void;
   setAiSettings: (settings: {
@@ -598,6 +599,11 @@ export const useWorkbenchStore = create<WorkbenchState>()(
           settingsOpen,
           settingsFocusSection: settingsOpen ? s.settingsFocusSection : 'general',
         })),
+      openSettingsToGitHub: () =>
+        set({
+          settingsOpen: true,
+          settingsFocusSection: 'github',
+        }),
       openSettingsToAi: () =>
         set({
           settingsOpen: true,

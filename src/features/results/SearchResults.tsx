@@ -140,7 +140,7 @@ export function SearchResults({
   const language = useWorkbenchStore((s) => s.language);
   const page = useWorkbenchStore((s) => s.page);
   const setPage = useWorkbenchStore((s) => s.setPage);
-  const setSettingsOpen = useWorkbenchStore((s) => s.setSettingsOpen);
+  const openSettingsToGitHub = useWorkbenchStore((s) => s.openSettingsToGitHub);
   const clearGithubAuth = useWorkbenchStore((s) => s.clearGithubAuth);
 
   if (!executedQuery.trim()) {
@@ -203,7 +203,7 @@ export function SearchResults({
             <Button
               size="sm"
               className="h-8 rounded-lg px-3 text-xs"
-              onClick={() => setSettingsOpen(true)}
+              onClick={() => openSettingsToGitHub()}
             >
               {t('results.authErrorSettings')}
             </Button>
@@ -239,7 +239,7 @@ export function SearchResults({
             <Button
               size="sm"
               className="h-8 rounded-lg px-3 text-xs"
-              onClick={() => setSettingsOpen(true)}
+              onClick={() => openSettingsToGitHub()}
             >
               {t('results.rateLimitAction')}
             </Button>

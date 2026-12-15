@@ -78,6 +78,7 @@ export function Sidebar() {
   const language = useWorkbenchStore((s) => s.language);
   const toggleLanguage = useWorkbenchStore((s) => s.toggleLanguage);
   const setSettingsOpen = useWorkbenchStore((s) => s.setSettingsOpen);
+  const openSettingsToGitHub = useWorkbenchStore((s) => s.openSettingsToGitHub);
   const setCommandPaletteOpen = useWorkbenchStore((s) => s.setCommandPaletteOpen);
 
   const [editingPreset, setEditingPreset] = useState<PresetScenario | null>(null);
@@ -335,7 +336,7 @@ export function Sidebar() {
                 render={
                   <button
                     type="button"
-                    onClick={() => setSettingsOpen(true)}
+                    onClick={() => openSettingsToGitHub()}
                     className={cn(
                       'flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-muted/60',
                       tokenInvalid && 'border border-destructive/30 bg-destructive/5 hover:bg-destructive/10',
@@ -399,7 +400,7 @@ export function Sidebar() {
               render={
                 <button
                   type="button"
-                  onClick={() => setSettingsOpen(true)}
+                  onClick={() => openSettingsToGitHub()}
                   className={cn(
                     'flex w-full items-center rounded-lg border border-border/60 bg-background/50 px-2.5 py-1.5 text-xs transition-colors hover:border-border hover:bg-muted/50',
                     sidebarCollapsed ? 'justify-center px-0' : 'justify-between',

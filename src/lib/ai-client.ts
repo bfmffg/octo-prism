@@ -4,33 +4,28 @@ export const AI_CONFIG_STORAGE_KEY = 'octoprism_ai_config';
 export const AI_APIKEY_STORAGE_KEY = 'octoprism_ai_apikey';
 
 export interface AiProviderPreset {
-  id: 'deepseek' | 'siliconflow' | 'openrouter';
+  id: 'deepseek' | 'openrouter';
   labelKey: string;
   baseUrl: string;
   defaultModel: string;
 }
 
 /**
- * Browser-direct (CORS-friendly) OpenAI-compatible provider presets.
+ * Streamlined browser-direct (CORS-friendly) OpenAI-compatible provider presets:
+ * 1 domestic (DeepSeek) + 1 international (OpenRouter), plus full custom support.
  */
 export const AI_PROVIDER_PRESETS: AiProviderPreset[] = [
   {
     id: 'deepseek',
     labelKey: 'settings.aiProviderDeepSeek',
     baseUrl: 'https://api.deepseek.com/v1',
-    defaultModel: 'deepseek-chat',
-  },
-  {
-    id: 'siliconflow',
-    labelKey: 'settings.aiProviderSiliconFlow',
-    baseUrl: 'https://api.siliconflow.cn/v1',
-    defaultModel: 'Qwen/Qwen2.5-7B-Instruct',
+    defaultModel: 'deepseek-flash',
   },
   {
     id: 'openrouter',
     labelKey: 'settings.aiProviderOpenRouter',
     baseUrl: 'https://openrouter.ai/api/v1',
-    defaultModel: 'openai/gpt-4o-mini',
+    defaultModel: '',
   },
 ];
 
@@ -271,6 +266,115 @@ export async function testAiConnection(config: AiRequestConfig): Promise<void> {
     ],
     { maxTokens: 8, temperature: 0 },
   );
+}
+
+const PRIORITY_MODEL_ORDER = [
+  'deepseek-flash',
+  'deepseek-chat',
+  'deepseek-reasoner',
+  'openai/gpt-4o-mini',
+  'openai/gpt-4o',
+  'anthropic/claude-3.5-sonnet',
+  'google/gemini-2.5-flash',
+];
+
+/**
+ * Fetches available model IDs from `{BaseURL}/models` via HTTPS GET.
+ * Sends API Key strictly via `Authorization: Bearer <KEY>` header (never in URL).
+ */
+export async function fetchAvailableModels(params: {
+  baseUrl: string;
+  apiKey?: string;
+  signal?: AbortSignal;
+}): Promise<string[]> {
+  const baseUrl = validateAiBaseUrl(params.baseUrl);
+  const apiKey = params.apiKey?.trim() ?? '';
+  const endpoint = `${baseUrl}/models`;
+
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+  };
+  if (apiKey) {
+    headers.Authorization = `Bearer ${apiKey}`;
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(endpoint, {
+      method: 'GET',
+      headers,
+      signal: params.signal,
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw err;
+    }
+    throw new AiClientError(
+      'CORS_OR_NETWORK',
+      'Network error or blocked by browser CORS policy.',
+    );
+  }
+
+  if (!response.ok) {
+    let message = `Failed to fetch models (${response.status})`;
+    try {
+      const body = (await response.json()) as {
+        error?: { message?: string };
+        message?: string;
+      };
+      message = body?.error?.message || body?.message || message;
+    } catch {
+      // ignore non-json error body
+    }
+
+    if (response.status === 401 || response.status === 403) {
+      throw new AiClientError('AUTH_FAILED', message, response.status);
+    }
+    if (response.status === 429) {
+      throw new AiClientError('RATE_LIMIT', message, response.status);
+    }
+    throw new AiClientError('API_ERROR', message, response.status);
+  }
+
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch {
+    throw new AiClientError('INVALID_RESPONSE', 'Failed to parse models response.');
+  }
+
+  const rawList: unknown[] = Array.isArray(body)
+    ? body
+    : body &&
+        typeof body === 'object' &&
+        Array.isArray((body as { data?: unknown[] }).data)
+      ? ((body as { data: unknown[] }).data)
+      : [];
+
+  const ids = Array.from(
+    new Set(
+      rawList
+        .map((item) =>
+          item && typeof item === 'object' && typeof (item as { id?: unknown }).id === 'string'
+            ? (item as { id: string }).id.trim()
+            : '',
+        )
+        .filter(Boolean),
+    ),
+  );
+
+  if (ids.length === 0) {
+    throw new AiClientError('INVALID_RESPONSE', 'No models returned by provider.');
+  }
+
+  return ids.sort((a, b) => {
+    const idxA = PRIORITY_MODEL_ORDER.indexOf(a.toLowerCase());
+    const idxB = PRIORITY_MODEL_ORDER.indexOf(b.toLowerCase());
+    if (idxA !== -1 && idxB !== -1) return idxA - idxB;
+    if (idxA !== -1) return -1;
+    if (idxB !== -1) return 1;
+    return a.localeCompare(b);
+  });
 }
 
 function getLocalTodayISO(): string {
