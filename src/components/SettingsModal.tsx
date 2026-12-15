@@ -17,7 +17,10 @@ import {
   Loader2,
   LogOut,
   Moon,
+  ShieldCheck,
+  Sparkles,
   Sun,
+  Trash2,
   Upload,
 } from 'lucide-react';
 import { cn } from 'cn';
@@ -32,6 +35,12 @@ import {
 import { Input } from '@/components/ui/input';
 import { Separator } from '@/components/ui/separator';
 import { Switch } from '@/components/ui/switch';
+import {
+  AI_PROVIDER_PRESETS,
+  AiClientError,
+  testAiConnection,
+  validateAiBaseUrl,
+} from '@/lib/ai-client';
 import { formatResetCountdown } from '@/lib/date';
 import {
   fetchAuthenticatedUser,
@@ -58,7 +67,14 @@ export function SettingsModal() {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const settingsOpen = useWorkbenchStore((s) => s.settingsOpen);
+  const settingsFocusSection = useWorkbenchStore((s) => s.settingsFocusSection);
   const setSettingsOpen = useWorkbenchStore((s) => s.setSettingsOpen);
+  const aiBaseUrl = useWorkbenchStore((s) => s.aiBaseUrl);
+  const aiModel = useWorkbenchStore((s) => s.aiModel);
+  const aiRememberKey = useWorkbenchStore((s) => s.aiRememberKey);
+  const aiApiKey = useWorkbenchStore((s) => s.aiApiKey);
+  const setAiSettings = useWorkbenchStore((s) => s.setAiSettings);
+  const clearAiApiKey = useWorkbenchStore((s) => s.clearAiApiKey);
   const githubToken = useWorkbenchStore((s) => s.githubToken);
   const githubUser = useWorkbenchStore((s) => s.githubUser);
   const tokenInvalid = useWorkbenchStore((s) => s.tokenInvalid);
@@ -123,7 +139,20 @@ export function SettingsModal() {
     message: string;
   } | null>(null);
 
+  // BYOK AI local form state
+  const [aiBaseUrlInput, setAiBaseUrlInput] = useState(aiBaseUrl);
+  const [aiModelInput, setAiModelInput] = useState(aiModel);
+  const [aiKeyInput, setAiKeyInput] = useState(aiApiKey);
+  const [aiRememberInput, setAiRememberInput] = useState(aiRememberKey);
+  const [showAiKey, setShowAiKey] = useState(false);
+  const [aiTesting, setAiTesting] = useState(false);
+  const [aiFeedback, setAiFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
+
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const aiSectionRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (settingsOpen) {
@@ -135,8 +164,22 @@ export function SettingsModal() {
       setSyncSuccessMsg(null);
       setTokenFeedback(null);
       setDataFeedback(null);
+
+      setAiBaseUrlInput(state.aiBaseUrl);
+      setAiModelInput(state.aiModel);
+      setAiKeyInput(state.aiApiKey);
+      setAiRememberInput(state.aiRememberKey);
+      setShowAiKey(false);
+      setAiTesting(false);
+      setAiFeedback(null);
+
+      if (state.settingsFocusSection === 'ai') {
+        window.setTimeout(() => {
+          aiSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 60);
+      }
     }
-  }, [settingsOpen]);
+  }, [settingsOpen, settingsFocusSection]);
 
   const refreshQuotaAndQueries = async (nextToken: string) => {
     try {
@@ -270,6 +313,92 @@ export function SettingsModal() {
       });
     }
   };
+
+  const handleSaveAiConfig = (e: React.FormEvent) => {
+    e.preventDefault();
+    setAiFeedback(null);
+    const trimmedUrl = aiBaseUrlInput.trim();
+    if (trimmedUrl) {
+      try {
+        validateAiBaseUrl(trimmedUrl);
+      } catch {
+        setAiFeedback({ type: 'error', message: t('settings.aiErrInvalidUrl') });
+        return;
+      }
+    }
+    setAiSettings({
+      baseUrl: trimmedUrl,
+      model: aiModelInput.trim(),
+      apiKey: aiKeyInput.trim(),
+      rememberKey: aiRememberInput,
+    });
+    setAiFeedback({ type: 'success', message: t('settings.aiSavedSuccess') });
+  };
+
+  const handleTestAiConnection = async () => {
+    setAiFeedback(null);
+    const trimmedUrl = aiBaseUrlInput.trim();
+    const trimmedModel = aiModelInput.trim();
+    const trimmedKey = aiKeyInput.trim();
+
+    if (!trimmedUrl || !trimmedModel || !trimmedKey) {
+      setAiFeedback({ type: 'error', message: t('settings.aiErrInvalidConfig') });
+      return;
+    }
+
+    try {
+      validateAiBaseUrl(trimmedUrl);
+    } catch {
+      setAiFeedback({ type: 'error', message: t('settings.aiErrInvalidUrl') });
+      return;
+    }
+
+    setAiTesting(true);
+    try {
+      await testAiConnection({
+        baseUrl: trimmedUrl,
+        model: trimmedModel,
+        apiKey: trimmedKey,
+      });
+      // Auto-persist validated settings
+      setAiSettings({
+        baseUrl: trimmedUrl,
+        model: trimmedModel,
+        apiKey: trimmedKey,
+        rememberKey: aiRememberInput,
+      });
+      setAiFeedback({ type: 'success', message: t('settings.aiTestSuccess') });
+    } catch (err) {
+      if (err instanceof AiClientError) {
+        const msg =
+          err.code === 'INVALID_URL'
+            ? t('settings.aiErrInvalidUrl')
+            : err.code === 'CORS_OR_NETWORK'
+              ? t('settings.aiErrCors')
+              : err.code === 'AUTH_FAILED'
+                ? t('settings.aiErrAuth')
+                : err.code === 'RATE_LIMIT'
+                  ? t('settings.aiErrRateLimit')
+                  : t('settings.aiErrGeneric');
+        setAiFeedback({ type: 'error', message: msg });
+      } else {
+        setAiFeedback({ type: 'error', message: t('settings.aiErrGeneric') });
+      }
+    } finally {
+      setAiTesting(false);
+    }
+  };
+
+  const handleClearAiKey = () => {
+    clearAiApiKey();
+    setAiKeyInput('');
+    setAiRememberInput(false);
+    setAiFeedback({ type: 'success', message: t('settings.aiKeyCleared') });
+  };
+
+  const isAiConfigured = Boolean(
+    aiBaseUrl.trim() && aiModel.trim() && aiApiKey.trim(),
+  );
 
   const isAuthed = Boolean(githubToken.trim());
   const isConnectedProfile = isAuthed && Boolean(githubUser);
@@ -540,6 +669,193 @@ export function SettingsModal() {
                 </div>
               )}
             </div>
+          </div>
+
+          <Separator />
+
+          {/* BYOK AI Assistant Configuration (strictly isolated from Gist sync & backups) */}
+          <div ref={aiSectionRef} className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+                <Sparkles className="size-3.5 text-muted-foreground" />
+                {t('settings.aiSection')}
+              </span>
+              {isAiConfigured && (
+                <span className="rounded-full border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+                  {t('settings.aiConfiguredBadge')}
+                </span>
+              )}
+            </div>
+
+            {/* Quick-fill CORS-friendly providers */}
+            <div className="space-y-1.5">
+              <div className="text-[11px] text-muted-foreground">
+                {t('settings.aiPresetsLabel')}
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {AI_PROVIDER_PRESETS.map((preset) => {
+                  const isSelected = aiBaseUrlInput.trim() === preset.baseUrl;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => {
+                        setAiBaseUrlInput(preset.baseUrl);
+                        setAiModelInput(preset.defaultModel);
+                        setAiFeedback(null);
+                      }}
+                      className={cn(
+                        'inline-flex h-6 items-center rounded-md border px-2 text-[11.5px] transition-colors',
+                        isSelected
+                          ? 'border-foreground/40 bg-foreground/10 font-medium text-foreground'
+                          : 'border-border/70 bg-background/70 text-muted-foreground hover:border-foreground/30 hover:text-foreground',
+                      )}
+                    >
+                      {t(preset.labelKey)}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <form onSubmit={handleSaveAiConfig} className="space-y-2.5">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <label className="text-[11px] font-medium text-muted-foreground">
+                    {t('settings.aiBaseUrlLabel')}
+                  </label>
+                  <Input
+                    type="url"
+                    value={aiBaseUrlInput}
+                    onChange={(e) => setAiBaseUrlInput(e.target.value)}
+                    placeholder={t('settings.aiBaseUrlPlaceholder')}
+                    className="h-8 font-mono text-xs"
+                    autoComplete="off"
+                    disabled={aiTesting}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[11px] font-medium text-muted-foreground">
+                    {t('settings.aiModelLabel')}
+                  </label>
+                  <Input
+                    type="text"
+                    value={aiModelInput}
+                    onChange={(e) => setAiModelInput(e.target.value)}
+                    placeholder={t('settings.aiModelPlaceholder')}
+                    className="h-8 font-mono text-xs"
+                    autoComplete="off"
+                    disabled={aiTesting}
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium text-muted-foreground">
+                  {t('settings.aiApiKeyLabel')}
+                </label>
+                <div className="relative">
+                  <Input
+                    type={showAiKey ? 'text' : 'password'}
+                    value={aiKeyInput}
+                    onChange={(e) => setAiKeyInput(e.target.value)}
+                    placeholder={t('settings.aiApiKeyPlaceholder')}
+                    className="h-8 pr-9 font-mono text-xs"
+                    autoComplete="off"
+                    disabled={aiTesting}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowAiKey((v) => !v)}
+                    className="absolute top-1/2 right-2.5 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                    aria-label={showAiKey ? 'Hide API key' : 'Show API key'}
+                  >
+                    {showAiKey ? (
+                      <EyeOff className="size-3.5" />
+                    ) : (
+                      <Eye className="size-3.5" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {/* Remember Key opt-in checkbox (unchecked by default -> sessionStorage only) */}
+              <div className="space-y-1">
+                <label className="flex cursor-pointer items-center gap-2 text-[11.5px] text-foreground">
+                  <input
+                    type="checkbox"
+                    checked={aiRememberInput}
+                    onChange={(e) => setAiRememberInput(e.target.checked)}
+                    disabled={aiTesting}
+                    className="size-3.5 rounded border-border accent-foreground"
+                  />
+                  <span>{t('settings.aiRememberKey')}</span>
+                </label>
+                {!aiRememberInput && (
+                  <p className="pl-5.5 text-[10.5px] text-muted-foreground/85">
+                    {t('settings.aiSessionOnlyHint')}
+                  </p>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={aiTesting}
+                  className="h-7 px-3 text-xs"
+                >
+                  {t('settings.aiSaveBtn')}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleTestAiConnection}
+                  disabled={aiTesting}
+                  className="h-7 gap-1.5 rounded-lg border-border/60 px-2.5 text-xs"
+                >
+                  {aiTesting && <Loader2 className="size-3 animate-spin" />}
+                  {aiTesting ? t('settings.aiTesting') : t('settings.aiTestBtn')}
+                </Button>
+                {(aiApiKey.trim() || aiKeyInput.trim()) && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={handleClearAiKey}
+                    disabled={aiTesting}
+                    className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-destructive"
+                  >
+                    <Trash2 className="size-3" />
+                    {t('settings.aiClearKeyBtn')}
+                  </Button>
+                )}
+              </div>
+            </form>
+
+            {aiFeedback && (
+              <p
+                className={cn(
+                  'flex items-start gap-1.5 text-xs leading-relaxed',
+                  aiFeedback.type === 'error'
+                    ? 'text-destructive'
+                    : 'text-emerald-500',
+                )}
+              >
+                {aiFeedback.type === 'error' ? (
+                  <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
+                ) : (
+                  <Check className="mt-0.5 size-3.5 shrink-0" />
+                )}
+                <span>{aiFeedback.message}</span>
+              </p>
+            )}
+
+            <p className="flex items-start gap-1.5 rounded-lg border border-border/50 bg-muted/25 px-2.5 py-2 text-[11px] leading-relaxed text-muted-foreground">
+              <ShieldCheck className="mt-0.5 size-3.5 shrink-0 opacity-80" />
+              <span>{t('settings.aiPrivacyNote')}</span>
+            </p>
           </div>
 
           <Separator />

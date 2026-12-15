@@ -1,6 +1,13 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import {
+  clearAiApiKeyStorage,
+  loadAiApiKey,
+  loadAiConfig,
+  saveAiApiKey,
+  saveAiConfig,
+} from '@/lib/ai-client';
+import {
   findSyncGist,
   getSyncGist,
   GistSyncError,
@@ -109,7 +116,14 @@ interface WorkbenchState {
   rateLimit: RateLimitInfo | null;
   tokenInvalid: boolean;
   settingsOpen: boolean;
+  settingsFocusSection: 'general' | 'ai';
   commandPaletteOpen: boolean;
+
+  // BYOK AI runtime state (strictly isolated in octoprism_ai_* storage; NEVER synced to Gist or exported in backups)
+  aiBaseUrl: string;
+  aiModel: string;
+  aiRememberKey: boolean;
+  aiApiKey: string;
   syncStatus: SyncStatus;
   syncError: GistSyncErrorCode | null;
   cloudBackupDetected: boolean;
@@ -138,7 +152,15 @@ interface WorkbenchState {
   setRateLimit: (info: RateLimitInfo) => void;
   setTokenInvalid: (invalid: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
+  openSettingsToAi: () => void;
   setCommandPaletteOpen: (open: boolean) => void;
+  setAiSettings: (settings: {
+    baseUrl: string;
+    model: string;
+    apiKey: string;
+    rememberKey: boolean;
+  }) => void;
+  clearAiApiKey: () => void;
 
   // Saved commands & command folders
   createCommandFolder: (name: string) => CollectionFolder | null;
@@ -179,6 +201,8 @@ interface WorkbenchState {
 
 const DEFAULT_PRESET = getDefaultPreset();
 const INITIAL_QUERY = DEFAULT_PRESET.buildQuery();
+const INITIAL_AI_CONFIG = loadAiConfig();
+const INITIAL_AI_APIKEY = loadAiApiKey();
 
 const VALID_DIMENSIONS: readonly SearchDimension[] = [
   'repositories',
@@ -398,7 +422,12 @@ export const useWorkbenchStore = create<WorkbenchState>()(
       rateLimit: null,
       tokenInvalid: false,
       settingsOpen: false,
+      settingsFocusSection: 'general',
       commandPaletteOpen: false,
+      aiBaseUrl: INITIAL_AI_CONFIG.baseUrl,
+      aiModel: INITIAL_AI_CONFIG.model,
+      aiRememberKey: INITIAL_AI_CONFIG.rememberKey,
+      aiApiKey: INITIAL_AI_APIKEY,
       syncStatus: 'idle',
       syncError: null,
       cloudBackupDetected: false,
@@ -564,8 +593,48 @@ export const useWorkbenchStore = create<WorkbenchState>()(
 
       setRateLimit: (rateLimit) => set({ rateLimit }),
       setTokenInvalid: (tokenInvalid) => set({ tokenInvalid }),
-      setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
+      setSettingsOpen: (settingsOpen) =>
+        set((s) => ({
+          settingsOpen,
+          settingsFocusSection: settingsOpen ? s.settingsFocusSection : 'general',
+        })),
+      openSettingsToAi: () =>
+        set({
+          settingsOpen: true,
+          settingsFocusSection: 'ai',
+        }),
       setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
+      setAiSettings: ({ baseUrl, model, apiKey, rememberKey }) => {
+        const cleanBaseUrl = baseUrl.trim();
+        const cleanModel = model.trim();
+        const cleanKey = apiKey.trim();
+        const effectiveRemember = Boolean(rememberKey && cleanKey);
+        saveAiConfig({
+          baseUrl: cleanBaseUrl,
+          model: cleanModel,
+          rememberKey: effectiveRemember,
+        });
+        saveAiApiKey(cleanKey, effectiveRemember);
+        set({
+          aiBaseUrl: cleanBaseUrl,
+          aiModel: cleanModel,
+          aiRememberKey: effectiveRemember,
+          aiApiKey: cleanKey,
+        });
+      },
+      clearAiApiKey: () => {
+        const { aiBaseUrl, aiModel } = get();
+        clearAiApiKeyStorage();
+        saveAiConfig({
+          baseUrl: aiBaseUrl,
+          model: aiModel,
+          rememberKey: false,
+        });
+        set({
+          aiApiKey: '',
+          aiRememberKey: false,
+        });
+      },
 
       createCommandFolder: (name) => {
         const trimmed = name.trim();

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import {
+  AlertCircle,
   AlertTriangle,
   Bookmark,
   Check,
@@ -16,9 +17,11 @@ import {
   GitFork,
   GitPullRequest,
   KeyRound,
+  Loader2,
   MessageSquare,
   Scale,
   SearchX,
+  Sparkles,
   Star,
   Trash2,
   User as UserIcon,
@@ -38,7 +41,13 @@ import {
   formatResetCountdown,
 } from '@/lib/date';
 import {
+  AiClientError,
+  summarizeAndCategorizeRepo,
+  type RepoAiSuggestion,
+} from '@/lib/ai-client';
+import {
   extractRepoNameFromApiUrl,
+  fetchRepoReadme,
   GitHubApiError,
   searchGitHub,
   type GitHubIssueItem,
@@ -644,16 +653,39 @@ function BookmarkActionButton({
   const updateBookmark = useWorkbenchStore((s) => s.updateBookmark);
   const removeBookmark = useWorkbenchStore((s) => s.removeBookmark);
   const createBookmarkFolder = useWorkbenchStore((s) => s.createBookmarkFolder);
+  const githubToken = useWorkbenchStore((s) => s.githubToken);
+  const language = useWorkbenchStore((s) => s.language);
+  const aiBaseUrl = useWorkbenchStore((s) => s.aiBaseUrl);
+  const aiModel = useWorkbenchStore((s) => s.aiModel);
+  const aiApiKey = useWorkbenchStore((s) => s.aiApiKey);
+  const openSettingsToAi = useWorkbenchStore((s) => s.openSettingsToAi);
 
   const existing = bookmarks.find((b) => b.id === item.id);
   const isBookmarked = Boolean(existing);
+  const isAiConfigured = Boolean(
+    aiBaseUrl.trim() && aiModel.trim() && aiApiKey.trim(),
+  );
 
   const [open, setOpen] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [aiDraft, setAiDraft] = useState<{
+    summary: string;
+    suggestedFolder: string;
+    matchedFolderId: string | null;
+    useSuggestedFolder: boolean;
+    tagsInput: string;
+    noteInput: string;
+  } | null>(null);
 
   const handleOpenChange = (nextOpen: boolean) => {
     if (nextOpen && !isBookmarked) {
       upsertBookmark({ ...item, folderId: null });
+    }
+    if (!nextOpen) {
+      setAiError(null);
+      setAiDraft(null);
     }
     setOpen(nextOpen);
   };
@@ -665,6 +697,102 @@ function BookmarkActionButton({
       updateBookmark(item.id, { folderId: created.id });
       setNewFolderName('');
     }
+  };
+
+  const handleAiSummarize = async () => {
+    if (!isAiConfigured) {
+      setOpen(false);
+      openSettingsToAi();
+      return;
+    }
+    if (aiLoading) return;
+
+    setAiLoading(true);
+    setAiError(null);
+
+    try {
+      let readmeRaw = '';
+      try {
+        readmeRaw = await fetchRepoReadme(item.title, githubToken);
+      } catch {
+        // Fallback gracefully to repo title + description if README fetch fails
+        readmeRaw = '';
+      }
+
+      const suggestion: RepoAiSuggestion = await summarizeAndCategorizeRepo({
+        config: {
+          baseUrl: aiBaseUrl,
+          model: aiModel,
+          apiKey: aiApiKey,
+        },
+        repoFullName: item.title,
+        repoDescription: item.subtitle,
+        repoLanguage: item.language,
+        readmeRaw,
+        existingFolders: bookmarkFolders.map((f) => f.name),
+        uiLanguage: language,
+      });
+
+      const matched = bookmarkFolders.find(
+        (f) => f.name.trim().toLowerCase() === suggestion.suggestedFolder.trim().toLowerCase(),
+      );
+
+      setAiDraft({
+        summary: suggestion.summary,
+        suggestedFolder: suggestion.suggestedFolder,
+        matchedFolderId: matched?.id ?? null,
+        useSuggestedFolder: Boolean(suggestion.suggestedFolder),
+        tagsInput: suggestion.tags.join(', '),
+        noteInput: suggestion.note,
+      });
+    } catch (err) {
+      if (err instanceof AiClientError) {
+        const msg =
+          err.code === 'CORS_OR_NETWORK'
+            ? t('settings.aiErrCors')
+            : err.code === 'AUTH_FAILED'
+              ? t('settings.aiErrAuth')
+              : err.code === 'RATE_LIMIT'
+                ? t('settings.aiErrRateLimit')
+                : err.code === 'INVALID_URL'
+                  ? t('settings.aiErrInvalidUrl')
+                  : t('settings.aiErrGeneric');
+        setAiError(msg);
+      } else {
+        setAiError(t('settings.aiErrGeneric'));
+      }
+    } finally {
+      setAiLoading(false);
+    }
+  };
+
+  const handleApplyAiDraft = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!aiDraft) return;
+
+    let targetFolderId: string | null | undefined = existing?.folderId;
+    if (aiDraft.useSuggestedFolder && aiDraft.suggestedFolder.trim()) {
+      if (aiDraft.matchedFolderId) {
+        targetFolderId = aiDraft.matchedFolderId;
+      } else {
+        const created = createBookmarkFolder(aiDraft.suggestedFolder.trim());
+        if (created) {
+          targetFolderId = created.id;
+        }
+      }
+    }
+
+    const parsedTags = aiDraft.tagsInput
+      .split(',')
+      .map((tag) => tag.trim())
+      .filter(Boolean);
+
+    updateBookmark(item.id, {
+      ...(targetFolderId !== undefined ? { folderId: targetFolderId } : {}),
+      tags: parsedTags,
+      note: aiDraft.noteInput.trim(),
+    });
+    setAiDraft(null);
   };
 
   return (
@@ -685,7 +813,7 @@ function BookmarkActionButton({
           </Button>
         }
       />
-      <PopoverContent align="end" className="w-64 p-3 space-y-2.5">
+      <PopoverContent align="end" className="w-72 space-y-2.5 p-3">
         <div className="flex items-center justify-between">
           <span className="text-xs font-medium text-foreground">
             {t('results.bookmarkPopoverTitle')}
@@ -703,75 +831,178 @@ function BookmarkActionButton({
           </button>
         </div>
 
-        {/* Folder selector list */}
-        <div className="max-h-36 space-y-0.5 overflow-y-auto">
-          <button
-            type="button"
-            onClick={() => updateBookmark(item.id, { folderId: null })}
-            className={cn(
-              'flex w-full items-center justify-between rounded-md px-2 py-1.5 text-xs transition-colors',
-              !existing?.folderId
-                ? 'bg-foreground/10 font-medium text-foreground'
-                : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground',
+        {/* Optional AI Summarize & Categorize trigger (Repositories only) */}
+        {item.type === 'repo' && !aiDraft && (
+          <div className="space-y-1.5">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={handleAiSummarize}
+              disabled={aiLoading}
+              className="h-7 w-full justify-center gap-1.5 rounded-lg border-amber-500/30 bg-amber-500/[0.06] text-xs text-amber-600 hover:bg-amber-500/15 hover:text-amber-600 dark:text-amber-400 dark:hover:text-amber-300"
+            >
+              {aiLoading ? (
+                <Loader2 className="size-3 animate-spin" />
+              ) : (
+                <Sparkles className="size-3" />
+              )}
+              <span>
+                {aiLoading ? t('results.aiSummarizing') : t('results.aiSummarizeBtn')}
+              </span>
+            </Button>
+            {aiError && (
+              <p className="flex items-start gap-1 text-[11px] leading-relaxed text-destructive">
+                <AlertCircle className="mt-0.5 size-3 shrink-0" />
+                <span>{aiError}</span>
+              </p>
             )}
-          >
-            <span className="flex items-center gap-2 truncate">
-              <Folder className="size-3.5 opacity-70" />
-              {t('bookmarksView.uncategorized')}
-            </span>
-            {!existing?.folderId && <Check className="size-3" />}
-          </button>
+          </div>
+        )}
 
-          {bookmarkFolders.map((folder) => {
-            const selected = existing?.folderId === folder.id;
-            return (
-              <button
-                key={folder.id}
+        {/* AI Suggestion Review & Confirm Form */}
+        {aiDraft ? (
+          <form onSubmit={handleApplyAiDraft} className="space-y-2.5">
+            {aiDraft.summary && (
+              <div className="rounded-lg border border-amber-500/25 bg-amber-500/[0.05] px-2.5 py-2 text-[11.5px] leading-relaxed text-foreground">
+                <div className="mb-1 flex items-center gap-1 text-[10.5px] font-medium text-amber-600 dark:text-amber-400">
+                  <Sparkles className="size-3" />
+                  <span>{t('results.aiSummaryTitle')}</span>
+                </div>
+                <p>{aiDraft.summary}</p>
+              </div>
+            )}
+
+            {aiDraft.suggestedFolder && (
+              <label className="flex cursor-pointer items-center gap-2 rounded-md border border-border/60 bg-muted/30 px-2 py-1.5 text-[11.5px] text-foreground">
+                <input
+                  type="checkbox"
+                  checked={aiDraft.useSuggestedFolder}
+                  onChange={(e) =>
+                    setAiDraft((prev) =>
+                      prev ? { ...prev, useSuggestedFolder: e.target.checked } : prev,
+                    )
+                  }
+                  className="size-3.5 rounded border-border accent-foreground"
+                />
+                <span className="truncate">
+                  {aiDraft.matchedFolderId
+                    ? t('results.aiMatchedFolder', { name: aiDraft.suggestedFolder })
+                    : t('results.aiCreateAndUseFolder', { name: aiDraft.suggestedFolder })}
+                </span>
+              </label>
+            )}
+
+            <Input
+              value={aiDraft.tagsInput}
+              onChange={(e) =>
+                setAiDraft((prev) =>
+                  prev ? { ...prev, tagsInput: e.target.value } : prev,
+                )
+              }
+              placeholder={t('results.bookmarkTagsPlaceholder')}
+              className="h-7 text-xs"
+            />
+
+            <textarea
+              value={aiDraft.noteInput}
+              onChange={(e) =>
+                setAiDraft((prev) =>
+                  prev ? { ...prev, noteInput: e.target.value } : prev,
+                )
+              }
+              rows={2}
+              placeholder={t('results.bookmarkNotePlaceholder')}
+              className="w-full rounded-md border border-input bg-transparent px-2.5 py-1.5 text-xs text-foreground outline-none focus-visible:border-ring dark:bg-input/30"
+            />
+
+            <div className="flex items-center justify-end gap-1.5">
+              <Button
                 type="button"
-                onClick={() => updateBookmark(item.id, { folderId: folder.id })}
+                variant="ghost"
+                size="xs"
+                onClick={() => setAiDraft(null)}
+              >
+                {t('results.aiDiscardSuggestion')}
+              </Button>
+              <Button type="submit" size="xs">
+                {t('results.aiApplySuggestion')}
+              </Button>
+            </div>
+          </form>
+        ) : (
+          <>
+            {/* Folder selector list */}
+            <div className="max-h-36 space-y-0.5 overflow-y-auto">
+              <button
+                type="button"
+                onClick={() => updateBookmark(item.id, { folderId: null })}
                 className={cn(
                   'flex w-full items-center justify-between rounded-md px-2 py-1.5 text-xs transition-colors',
-                  selected
+                  !existing?.folderId
                     ? 'bg-foreground/10 font-medium text-foreground'
                     : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground',
                 )}
               >
                 <span className="flex items-center gap-2 truncate">
                   <Folder className="size-3.5 opacity-70" />
-                  <span className="truncate">{folder.name}</span>
+                  {t('bookmarksView.uncategorized')}
                 </span>
-                {selected && <Check className="size-3 shrink-0" />}
+                {!existing?.folderId && <Check className="size-3" />}
               </button>
-            );
-          })}
-        </div>
 
-        {/* Inline new folder */}
-        <form onSubmit={handleCreateFolder} className="flex items-center gap-1">
-          <Input
-            value={newFolderName}
-            onChange={(e) => setNewFolderName(e.target.value)}
-            placeholder={t('results.bookmarkNewFolderPlaceholder')}
-            className="h-7 text-xs"
-          />
-          <Button
-            type="submit"
-            size="icon-sm"
-            variant="outline"
-            disabled={!newFolderName.trim()}
-            className="h-7 w-7 shrink-0"
-          >
-            <FolderPlus className="size-3.5" />
-          </Button>
-        </form>
+              {bookmarkFolders.map((folder) => {
+                const selected = existing?.folderId === folder.id;
+                return (
+                  <button
+                    key={folder.id}
+                    type="button"
+                    onClick={() => updateBookmark(item.id, { folderId: folder.id })}
+                    className={cn(
+                      'flex w-full items-center justify-between rounded-md px-2 py-1.5 text-xs transition-colors',
+                      selected
+                        ? 'bg-foreground/10 font-medium text-foreground'
+                        : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground',
+                    )}
+                  >
+                    <span className="flex items-center gap-2 truncate">
+                      <Folder className="size-3.5 opacity-70" />
+                      <span className="truncate">{folder.name}</span>
+                    </span>
+                    {selected && <Check className="size-3 shrink-0" />}
+                  </button>
+                );
+              })}
+            </div>
 
-        {/* Quick note input */}
-        <Input
-          value={existing?.note ?? ''}
-          onChange={(e) => updateBookmark(item.id, { note: e.target.value })}
-          placeholder={t('results.bookmarkNotePlaceholder')}
-          className="h-7 text-xs"
-        />
+            {/* Inline new folder */}
+            <form onSubmit={handleCreateFolder} className="flex items-center gap-1">
+              <Input
+                value={newFolderName}
+                onChange={(e) => setNewFolderName(e.target.value)}
+                placeholder={t('results.bookmarkNewFolderPlaceholder')}
+                className="h-7 text-xs"
+              />
+              <Button
+                type="submit"
+                size="icon-sm"
+                variant="outline"
+                disabled={!newFolderName.trim()}
+                className="h-7 w-7 shrink-0"
+              >
+                <FolderPlus className="size-3.5" />
+              </Button>
+            </form>
+
+            {/* Quick note input */}
+            <Input
+              value={existing?.note ?? ''}
+              onChange={(e) => updateBookmark(item.id, { note: e.target.value })}
+              placeholder={t('results.bookmarkNotePlaceholder')}
+              className="h-7 text-xs"
+            />
+          </>
+        )}
       </PopoverContent>
     </Popover>
   );

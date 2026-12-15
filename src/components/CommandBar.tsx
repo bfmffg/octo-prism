@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
+  AlertCircle,
   BookmarkPlus,
   Check,
   Code2,
@@ -9,6 +10,7 @@ import {
   ExternalLink,
   Loader2,
   Search,
+  Sparkles,
   X,
 } from 'lucide-react';
 import { cn } from 'cn';
@@ -35,6 +37,7 @@ import {
   replaceKeywords,
   tokenizeQuery,
 } from '@/features/query-builder/query-parser';
+import { AiClientError, generateGitHubQueryFromNL } from '@/lib/ai-client';
 import { buildGitHubWebSearchUrl } from '@/lib/github-api';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
 
@@ -60,6 +63,19 @@ export function CommandBar({
   const executeQuery = useWorkbenchStore((s) => s.executeQuery);
   const saveCommand = useWorkbenchStore((s) => s.saveCommand);
   const commandFolders = useWorkbenchStore((s) => s.commandFolders);
+  const aiBaseUrl = useWorkbenchStore((s) => s.aiBaseUrl);
+  const aiModel = useWorkbenchStore((s) => s.aiModel);
+  const aiApiKey = useWorkbenchStore((s) => s.aiApiKey);
+  const openSettingsToAi = useWorkbenchStore((s) => s.openSettingsToAi);
+
+  const isAiConfigured = Boolean(
+    aiBaseUrl.trim() && aiModel.trim() && aiApiKey.trim(),
+  );
+
+  const [aiBarOpen, setAiBarOpen] = useState(false);
+  const [aiPrompt, setAiPrompt] = useState('');
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
 
   const parsedKeywords = extractKeywords(query);
   const [keywordInput, setKeywordInput] = useState(parsedKeywords);
@@ -147,12 +163,73 @@ export function CommandBar({
     setTimeout(() => setSavedToast(false), 1800);
   };
 
+  const handleAiButtonClick = () => {
+    if (!isAiConfigured) {
+      openSettingsToAi();
+      return;
+    }
+    setAiError(null);
+    setAiBarOpen((v) => !v);
+  };
+
+  const handleAiGenerate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmedPrompt = aiPrompt.trim();
+    if (!trimmedPrompt || aiLoading) return;
+    if (!isAiConfigured) {
+      openSettingsToAi();
+      return;
+    }
+
+    setAiLoading(true);
+    setAiError(null);
+    try {
+      const generatedQuery = await generateGitHubQueryFromNL({
+        config: {
+          baseUrl: aiBaseUrl,
+          model: aiModel,
+          apiKey: aiApiKey,
+        },
+        prompt: trimmedPrompt,
+        dimension,
+      });
+      executeQuery(generatedQuery);
+      setAiPrompt('');
+      setAiBarOpen(false);
+    } catch (err) {
+      if (err instanceof AiClientError) {
+        const msg =
+          err.code === 'CORS_OR_NETWORK'
+            ? t('settings.aiErrCors')
+            : err.code === 'AUTH_FAILED'
+              ? t('settings.aiErrAuth')
+              : err.code === 'RATE_LIMIT'
+                ? t('settings.aiErrRateLimit')
+                : err.code === 'INVALID_URL'
+                  ? t('settings.aiErrInvalidUrl')
+                  : t('settings.aiErrGeneric');
+        setAiError(msg);
+      } else {
+        setAiError(t('settings.aiErrGeneric'));
+      }
+    } finally {
+      setAiLoading(false);
+    }
+  };
+
   const placeholder =
     dimension === 'repositories'
       ? t('commandBar.placeholderRepos')
       : dimension === 'issues'
         ? t('commandBar.placeholderIssues')
         : t('commandBar.placeholderUsers');
+
+  const aiPlaceholder =
+    dimension === 'repositories'
+      ? t('commandBar.aiSearchPlaceholder')
+      : dimension === 'issues'
+        ? t('commandBar.aiSearchPlaceholderIssues')
+        : t('commandBar.aiSearchPlaceholderUsers');
 
   return (
     <>
@@ -191,6 +268,32 @@ export function CommandBar({
 
           {/* Right icon actions */}
           <div className="flex shrink-0 items-center gap-1 border-l border-border/60 pl-2">
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    onClick={handleAiButtonClick}
+                    aria-expanded={aiBarOpen}
+                    className={cn(
+                      'text-muted-foreground hover:text-foreground',
+                      aiBarOpen && 'bg-foreground/10 text-foreground',
+                      isAiConfigured && !aiBarOpen && 'text-amber-500/85 hover:text-amber-500',
+                    )}
+                  >
+                    <Sparkles className="size-3.5" />
+                  </Button>
+                }
+              />
+              <TooltipContent>
+                {isAiConfigured
+                  ? t('commandBar.aiSearchTooltip')
+                  : t('commandBar.aiSearchSetupTooltip')}
+              </TooltipContent>
+            </Tooltip>
+
             <Tooltip>
               <TooltipTrigger
                 render={
@@ -270,6 +373,55 @@ export function CommandBar({
             </Button>
           </div>
         </div>
+
+        {/* Collapsible Natural-Language AI Search Bar */}
+        {aiBarOpen && (
+          <div className="space-y-1.5 rounded-xl border border-amber-500/25 bg-amber-500/[0.04] px-3 py-2">
+            <form onSubmit={handleAiGenerate} className="flex items-center gap-2">
+              <div className="flex shrink-0 items-center gap-1.5 border-r border-border/60 pr-2.5 text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                <Sparkles className="size-3.5" />
+                <span>{t('commandBar.aiSearchLabel')}</span>
+              </div>
+              <input
+                type="text"
+                autoFocus
+                value={aiPrompt}
+                onChange={(e) => setAiPrompt(e.target.value)}
+                placeholder={aiPlaceholder}
+                disabled={aiLoading}
+                className="h-6 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground/65"
+              />
+              <Button
+                type="submit"
+                size="xs"
+                disabled={!aiPrompt.trim() || aiLoading}
+                className="h-6 gap-1 rounded-md px-2 text-[11px]"
+              >
+                {aiLoading && <Loader2 className="size-3 animate-spin" />}
+                <span>
+                  {aiLoading ? t('commandBar.aiSearchLoading') : t('commandBar.aiSearchSubmit')}
+                </span>
+              </Button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAiBarOpen(false);
+                  setAiError(null);
+                }}
+                aria-label="Close AI search"
+                className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                <X className="size-3.5" />
+              </button>
+            </form>
+            {aiError && (
+              <p className="flex items-start gap-1.5 text-[11px] leading-relaxed text-destructive">
+                <AlertCircle className="mt-0.5 size-3 shrink-0" />
+                <span>{aiError}</span>
+              </p>
+            )}
+          </div>
+        )}
 
         {/* Collapsible Bidirectional Advanced Syntax Bar */}
         {syntaxOpen && (

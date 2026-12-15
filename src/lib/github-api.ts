@@ -644,3 +644,49 @@ export async function upsertSyncGist(
     updated_at: data.updated_at,
   };
 }
+
+/**
+ * Fetches a repository's raw README markdown text.
+ * Automatically reuses the user's GitHub Token when available.
+ * Returns an empty string if the repository has no README (404).
+ */
+export async function fetchRepoReadme(
+  fullName: string,
+  token?: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  const parts = fullName.split('/').map((p) => p.trim()).filter(Boolean);
+  if (parts.length !== 2) return '';
+
+  const headers: Record<string, string> = {
+    Accept: 'application/vnd.github.raw+json',
+    'X-GitHub-Api-Version': '2022-11-28',
+  };
+
+  if (token?.trim()) {
+    headers.Authorization = `Bearer ${token.trim()}`;
+  }
+
+  const response = await fetch(
+    `https://api.github.com/repos/${encodeURIComponent(parts[0])}/${encodeURIComponent(parts[1])}/readme`,
+    {
+      method: 'GET',
+      headers,
+      signal,
+    },
+  );
+
+  if (response.status === 404) {
+    return '';
+  }
+
+  if (!response.ok) {
+    throw new GitHubApiError(`Failed to fetch README (${response.status})`, {
+      status: response.status,
+      isAuthRequired: response.status === 401,
+      isRateLimit: response.status === 403 || response.status === 429,
+    });
+  }
+
+  return response.text();
+}
