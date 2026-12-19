@@ -114,12 +114,14 @@ Write behavior:
 
 ## Notes on syncing with the web app
 
-The web app currently **pushes** changes to the Gist (manual sync or 5-second debounced auto-sync) and **pulls** only when you click **Restore from Cloud** in **Settings → Cloud Sync**. After an MCP write:
+The web app **pushes** changes to the Gist (manual sync or 5-second debounced auto-sync). When **Auto-sync** is enabled it also **pulls** automatically on page load, window focus, and tab re-focus — but only when the remote Gist is newer than the last local sync and there are no unpushed local edits. Manual **Restore from Cloud** in **Settings → Cloud Sync** always works too.
 
-- **Gist target**: refresh the web app and click **Restore from Cloud** to load the changes. There is no automatic pull yet.
+After an MCP write:
+
+- **Gist target**: with Auto-sync enabled, refresh the web app or switch back to its tab and the changes are pulled automatically; otherwise click **Restore from Cloud**.
 - **Local backup target**: load the file via **Import Backup** in the web app.
 
-Each write tool result includes a `hint` reminding the caller of this step.
+Each write tool result includes a `hint` reminding the caller of this step. Avoid editing the same bookmark or saved search in both places at the same moment — sync is last-write-wins on the whole payload.
 
 ## Development
 

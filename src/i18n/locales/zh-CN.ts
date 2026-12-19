@@ -282,7 +282,7 @@ export const zhCN = {
     cloudSyncSection: '云端同步（私有 Gist）',
     cloudSyncDisconnectedHint: '连接 GitHub 账号后即可开启免费私有云同步，实现多设备数据漫游。',
     cloudSyncAutoLabel: '自动同步',
-    cloudSyncAutoHint: '搜索方案、收藏夹或预设发生变动后 5 秒自动上传到你的 GitHub 私有 Gist（不含 Token 与账号信息）。',
+    cloudSyncAutoHint: '搜索方案、收藏夹或预设发生变动后 5 秒自动上传到你的 GitHub 私有 Gist；打开页面或切回标签页时若云端有更新且本地无未上传改动，会自动拉取（不含 Token 与账号信息）。',
     cloudSyncUpload: '上传到云端',
     cloudSyncRestore: '从云端恢复',
     cloudSyncSyncing: '同步中...',

@@ -48,7 +48,9 @@ export default function App() {
   const setTokenInvalid = useWorkbenchStore((s) => s.setTokenInvalid);
   const autoSyncEnabled = useWorkbenchStore((s) => s.autoSyncEnabled);
   const lastLocalMutationAt = useWorkbenchStore((s) => s.lastLocalMutationAt);
+  const lastSyncedAt = useWorkbenchStore((s) => s.lastSyncedAt);
   const pushToCloudSync = useWorkbenchStore((s) => s.pushToCloudSync);
+  const autoPullFromCloudSync = useWorkbenchStore((s) => s.autoPullFromCloudSync);
   const applySharedSearch = useWorkbenchStore((s) => s.applySharedSearch);
 
   const [syntaxOpen, setSyntaxOpen] = useState(false);
@@ -66,11 +68,44 @@ export default function App() {
   // 5-second debounced auto-sync when local collections/presets change
   useEffect(() => {
     if (!autoSyncEnabled || !githubToken.trim() || lastLocalMutationAt === 0) return;
+    if (lastLocalMutationAt <= (lastSyncedAt ?? 0)) return;
     const timer = window.setTimeout(() => {
       void pushToCloudSync();
     }, 5000);
     return () => window.clearTimeout(timer);
-  }, [autoSyncEnabled, githubToken, lastLocalMutationAt, pushToCloudSync]);
+  }, [autoSyncEnabled, githubToken, lastLocalMutationAt, lastSyncedAt, pushToCloudSync]);
+
+  // Pull remote changes when auto-sync is on: on load, window focus, and tab re-focus.
+  // The store method itself skips when local edits are unpushed or the remote is unchanged.
+  useEffect(() => {
+    if (!autoSyncEnabled || !githubToken.trim()) return;
+    let cancelled = false;
+    let lastCheckAt = 0;
+    const CHECK_INTERVAL_MS = 30_000;
+
+    const check = (force = false) => {
+      if (cancelled) return;
+      const now = Date.now();
+      if (!force && now - lastCheckAt < CHECK_INTERVAL_MS) return;
+      lastCheckAt = now;
+      void autoPullFromCloudSync();
+    };
+    const handleFocus = () => check();
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') check();
+    };
+
+    // Defer the initial check slightly so persisted state hydration settles first.
+    const initialTimer = window.setTimeout(() => check(true), 0);
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(initialTimer);
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [autoSyncEnabled, githubToken, autoPullFromCloudSync]);
 
   // Hydrate githubUser profile if a legacy persisted token exists without cached user info
   useEffect(() => {

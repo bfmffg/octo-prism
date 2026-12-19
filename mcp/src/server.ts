@@ -128,7 +128,7 @@ function resolveFolderForWrite(
 
 function writeHint(source: DataSourceInfo): string {
   return source.kind === 'gist'
-    ? '已写入私有同步 Gist。网页端目前不会自动拉取：请在 设置 → 云端同步 中点击「从云端恢复」后查看。'
+    ? '已写入私有同步 Gist。网页端开启「自动同步」后，刷新页面或切回标签页会自动拉取；未开启时请在 设置 → 云端同步 中点击「从云端恢复」查看。'
     : '已写入本地备份文件（原文件已备份为 .bak）。网页端需在 设置 → 导入备份 中选择该文件后查看。';
 }
 

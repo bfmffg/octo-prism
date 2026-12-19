@@ -107,6 +107,8 @@ interface WorkbenchState {
   syncGistId: string | null;
   autoSyncEnabled: boolean;
   lastSyncedAt: number | null;
+  /** Remote Gist `updated_at` (epoch ms) of the last successful push/pull, used to detect newer remote data without clock-skew issues. */
+  lastSyncedRemoteAt: number | null;
 
   // Active workbench session state (non-persisted)
   activeView: WorkbenchView;
@@ -221,6 +223,7 @@ interface WorkbenchState {
   discoverCloudSyncGist: () => Promise<boolean>;
   pushToCloudSync: () => Promise<boolean>;
   pullFromCloudSync: () => Promise<boolean>;
+  autoPullFromCloudSync: () => Promise<boolean>;
   clearSyncFeedback: () => void;
 }
 
@@ -405,6 +408,40 @@ export function validateBackupPayload(raw: unknown): OctoPrismBackupPayload | nu
 const BACKUP_REMINDER_THRESHOLD = 5;
 const BACKUP_REMINDER_INTERVAL_MS = 30 * 24 * 60 * 60 * 1000;
 
+/**
+ * Builds the state patch applied when cloud sync data is pulled from the Gist.
+ * Keeps sync metadata consistent across manual restore and background auto-pull.
+ */
+function buildPulledSyncPatch(
+  validated: OctoPrismBackupPayload,
+  gistId: string,
+  syncedAt: number,
+  remoteSyncedAt: number | null,
+) {
+  return {
+    commandFolders: validated.commandFolders,
+    savedCommands: validated.savedCommands,
+    bookmarkFolders: validated.bookmarkFolders,
+    bookmarks: validated.bookmarks,
+    hiddenPresetIds: validated.hiddenPresetIds ?? [],
+    presetOverrides: validated.presetOverrides ?? {},
+    syncGistId: gistId,
+    lastSyncedAt: syncedAt,
+    lastSyncedRemoteAt: remoteSyncedAt,
+    syncStatus: 'success' as const,
+    syncError: null,
+    cloudBackupDetected: false,
+  };
+}
+
+function parseRemoteUpdatedAt(value: string): number | null {
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+/** Guards against overlapping background auto-pull checks (e.g. focus + visibility events). */
+let autoPullInFlight = false;
+
 export function shouldRemindBackup(
   savedCommandsCount: number,
   bookmarksCount: number,
@@ -435,6 +472,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
       syncGistId: null,
       autoSyncEnabled: false,
       lastSyncedAt: null,
+      lastSyncedRemoteAt: null,
 
       activeView: 'search',
       activePresetId: DEFAULT_PRESET.id,
@@ -489,6 +527,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
           syncGistId: null,
           autoSyncEnabled: false,
           lastSyncedAt: null,
+          lastSyncedRemoteAt: null,
           syncStatus: 'idle',
           syncError: null,
           cloudBackupDetected: false,
@@ -1125,6 +1164,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
           set({
             syncGistId: result.id,
             lastSyncedAt: Date.now(),
+            lastSyncedRemoteAt: parseRemoteUpdatedAt(result.updated_at),
             syncStatus: 'success',
             syncError: null,
             cloudBackupDetected: false,
@@ -1177,25 +1217,20 @@ export const useWorkbenchStore = create<WorkbenchState>()(
           }
 
           // Replace synced collections without touching githubToken, githubUser, syncGistId, autoSyncEnabled, lastBackupAt, or lastLocalMutationAt
-          set({
-            commandFolders: validated.commandFolders,
-            savedCommands: validated.savedCommands,
-            bookmarkFolders: validated.bookmarkFolders,
-            bookmarks: validated.bookmarks,
-            hiddenPresetIds: validated.hiddenPresetIds ?? [],
-            presetOverrides: validated.presetOverrides ?? {},
-            syncGistId: gist.id,
-            lastSyncedAt: Date.now(),
-            syncStatus: 'success',
-            syncError: null,
-            cloudBackupDetected: false,
-          });
+          set(
+            buildPulledSyncPatch(
+              validated,
+              gist.id,
+              Date.now(),
+              parseRemoteUpdatedAt(gist.updated_at),
+            ),
+          );
           return true;
         } catch (err) {
           const code: GistSyncErrorCode =
             err instanceof GistSyncError ? err.code : 'GIST_API_ERROR';
           if (code === 'GIST_NOT_FOUND') {
-            set({ syncGistId: null });
+            set({ syncGistId: null, lastSyncedRemoteAt: null });
           }
           set({
             syncStatus: 'error',
@@ -1203,6 +1238,81 @@ export const useWorkbenchStore = create<WorkbenchState>()(
             ...(code === 'GIST_AUTH_FAILED' ? { tokenInvalid: true } : {}),
           });
           return false;
+        }
+      },
+
+      /**
+       * Background pull used when auto-sync is on (page load / focus / tab visible).
+       * Pulls only when the remote Gist is newer than lastSyncedAt AND there are no
+       * unpushed local mutations. Stays silent on transient failures.
+       */
+      autoPullFromCloudSync: async () => {
+        const state = get();
+        const token = state.githubToken.trim();
+        if (
+          !token ||
+          !state.autoSyncEnabled ||
+          state.tokenInvalid ||
+          state.syncStatus === 'syncing' ||
+          autoPullInFlight
+        ) {
+          return false;
+        }
+        // Never overwrite local edits that have not been pushed yet.
+        if (state.lastLocalMutationAt > (state.lastSyncedAt ?? 0)) {
+          return false;
+        }
+
+        autoPullInFlight = true;
+        try {
+          let targetGistId = state.syncGistId;
+          if (!targetGistId) {
+            const existing = await findSyncGist(token);
+            if (!existing) return false;
+            targetGistId = existing.id;
+          }
+
+          const gist = await getSyncGist(token, targetGistId);
+          const remoteUpdatedAt = parseRemoteUpdatedAt(gist.updated_at);
+          const lastSyncedRemoteAt = get().lastSyncedRemoteAt ?? 0;
+          if (remoteUpdatedAt === null || remoteUpdatedAt <= lastSyncedRemoteAt) {
+            // Remote is unchanged: only remember a newly discovered gist id.
+            if (get().syncGistId !== gist.id) {
+              set({ syncGistId: gist.id, cloudBackupDetected: false });
+            }
+            return false;
+          }
+
+          // Re-check after the network round-trip: a local edit or manual sync may have started.
+          const latest = get();
+          if (
+            latest.lastLocalMutationAt > (latest.lastSyncedAt ?? 0) ||
+            latest.syncStatus === 'syncing'
+          ) {
+            return false;
+          }
+
+          let parsed: unknown;
+          try {
+            parsed = JSON.parse(gist.content);
+          } catch {
+            throw new GistSyncError('GIST_INVALID_DATA', 422, 'Corrupted cloud sync data');
+          }
+          const validated = validateBackupPayload(parsed);
+          if (!validated) {
+            throw new GistSyncError('GIST_INVALID_DATA', 422, 'Unsupported cloud sync schema');
+          }
+
+          set(buildPulledSyncPatch(validated, gist.id, Date.now(), remoteUpdatedAt));
+          return true;
+        } catch (err) {
+          if (err instanceof GistSyncError && err.code === 'GIST_AUTH_FAILED') {
+            set({ tokenInvalid: true });
+          }
+          // Silent on background checks: do not clobber manual sync feedback with transient errors.
+          return false;
+        } finally {
+          autoPullInFlight = false;
         }
       },
     }),
@@ -1224,6 +1334,8 @@ export const useWorkbenchStore = create<WorkbenchState>()(
         syncGistId: state.syncGistId,
         autoSyncEnabled: state.autoSyncEnabled,
         lastSyncedAt: state.lastSyncedAt,
+        lastSyncedRemoteAt: state.lastSyncedRemoteAt,
+        lastLocalMutationAt: state.lastLocalMutationAt,
       }),
       merge: (persistedState, currentState) => {
         const persisted = (persistedState ?? {}) as Partial<WorkbenchState> & {

@@ -282,7 +282,7 @@ export const enUS = {
     cloudSyncSection: 'Cloud Sync (Private Gist)',
     cloudSyncDisconnectedHint: 'Connect your GitHub account to enable free private cloud sync across devices.',
     cloudSyncAutoLabel: 'Auto-sync',
-    cloudSyncAutoHint: 'Automatically uploads changes to your private GitHub Gist 5s after edits (Token and account info are always excluded).',
+    cloudSyncAutoHint: 'Uploads local changes to your private GitHub Gist 5s after edits, and pulls newer remote changes on page load or when you return to the tab (skipped while local edits are pending). Token and account info are always excluded.',
     cloudSyncUpload: 'Upload to Cloud',
     cloudSyncRestore: 'Restore from Cloud',
     cloudSyncSyncing: 'Syncing...',
