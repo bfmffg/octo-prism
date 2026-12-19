@@ -89,14 +89,15 @@ Add it to your MCP client config:
       "command": "node",
       "args": ["<absolute-path-to-repo>/mcp/dist/index.js"],
       "env": {
-        "GITHUB_TOKEN": "github_pat_xxx"
+        "GITHUB_TOKEN": "github_pat_xxx",
+        "OCTOPRISM_ALLOW_WRITE": "false"
       }
     }
   }
 }
 ```
 
-`GITHUB_TOKEN` is optional (anonymous GitHub search still works at `10 req/min`); setting `OCTOPRISM_BACKUP_PATH` points the server at an exported backup file instead of Gist sync. Phase 1 is read-only: `search_github`, `get_repo_readme`, `list_my_stars`, `list_bookmarks`, `search_bookmarks`, `list_saved_searches`, `run_saved_search`, plus the `octoprism://bookmarks` and `octoprism://saved-searches` resources. See [`mcp/README.md`](./mcp/README.md) for the full tool table, environment variables, and security notes.
+`GITHUB_TOKEN` is optional (anonymous GitHub search still works at `10 req/min`); setting `OCTOPRISM_BACKUP_PATH` points the server at an exported backup file instead of Gist sync. Read-only tools: `search_github`, `get_repo_readme`, `list_my_stars`, `list_bookmarks`, `search_bookmarks`, `list_saved_searches`, `run_saved_search`, plus the `octoprism://bookmarks` and `octoprism://saved-searches` resources. Write tools `add_bookmark` and `save_search` write back to the private sync Gist (or the local backup file, with an atomic write and `.bak` copy) and stay disabled unless `OCTOPRISM_ALLOW_WRITE=true` is set. See [`mcp/README.md`](./mcp/README.md) for the full tool table, environment variables, and security notes.
 
 ## FAQ
 

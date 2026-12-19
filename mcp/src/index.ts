@@ -12,7 +12,8 @@ async function main() {
   // stdout is reserved for JSON-RPC; all diagnostics go to stderr.
   const authHint = config.token ? 'GITHUB_TOKEN set' : 'anonymous search (10 req/min)';
   const dataHint = config.backupPath ? ' · local backup fallback configured' : '';
-  console.error(`[octoprism-mcp] v0.1.0 ready · ${authHint}${dataHint}`);
+  const writeHint = config.allowWrite ? ' · write tools enabled' : ' · read-only';
+  console.error(`[octoprism-mcp] v0.1.0 ready · ${authHint}${dataHint}${writeHint}`);
 }
 
 main().catch((err) => {

@@ -1,9 +1,10 @@
-import { readFile } from 'node:fs/promises';
+import { copyFile, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import {
   findSyncGist,
   getSyncGist,
   GistSyncError,
   SYNC_GIST_FILENAME,
+  upsertSyncGist,
 } from '../../src/lib/github-api.ts';
 import type { ServerConfig } from './config.ts';
 import type {
@@ -11,6 +12,7 @@ import type {
   BookmarkedItem,
   BookmarkType,
   CollectionFolder,
+  DataSourceInfo,
   LoadedBackup,
   SavedCommand,
   SearchDimension,
@@ -161,6 +163,7 @@ async function loadFromGist(config: ServerConfig): Promise<LoadedBackup | null> 
     source: {
       kind: 'gist',
       location: `gist:${gist.id}`,
+      gistId: gist.id,
       updatedAt: gist.updated_at,
     },
     payload: normalizeBackupPayload(parsed),
@@ -231,4 +234,86 @@ export async function loadBackup(config: ServerConfig): Promise<LoadedBackup> {
   throw new DataSourceError(
     `无法读取个人数据：${gistError ?? '未找到同步 Gist'}。可设置 OCTOPRISM_BACKUP_PATH 作为离线兜底。`,
   );
+}
+
+function describeGistWriteError(err: GistSyncError): string {
+  switch (err.code) {
+    case 'GIST_AUTH_FAILED':
+      return 'GITHUB_TOKEN 无效或已过期，无法写回同步 Gist';
+    case 'GIST_PERMISSION_DENIED':
+      return 'GITHUB_TOKEN 缺少 Gists 写入权限（Fine-grained token 需开启 Account permissions → Gists: Read and write）';
+    case 'GIST_NOT_FOUND':
+      return '目标同步 Gist 不存在（可能已在 GitHub 上删除）';
+    default:
+      return `写入同步 Gist 失败（${err.status}）：${err.message}`;
+  }
+}
+
+/**
+ * Persists a mutated backup payload back to the same source it was loaded from:
+ * - gist: PATCH the existing sync gist (never creates a new gist; never writes the token)
+ * - local: atomic write (temp file + rename) after saving a `<file>.bak` copy of the previous version
+ *
+ * Note: this is a read-modify-write of the whole payload. Concurrent edits from the web app
+ * (auto-sync push) can overwrite each other; avoid editing in both places at the same moment.
+ */
+export async function persistBackup(
+  config: ServerConfig,
+  loaded: LoadedBackup,
+  payload: BackupPayload,
+): Promise<DataSourceInfo> {
+  const next: BackupPayload = {
+    ...payload,
+    schemaVersion: 1,
+    version: 1,
+    exportedAt: new Date().toISOString(),
+  };
+  const serialized = JSON.stringify(next, null, 2);
+
+  if (loaded.source.kind === 'gist') {
+    const gistId = loaded.source.gistId;
+    if (!config.token || !gistId) {
+      throw new DataSourceError('缺少 GITHUB_TOKEN 或 Gist id，无法写回云端同步数据。');
+    }
+    try {
+      const meta = await upsertSyncGist(config.token, serialized, gistId);
+      return {
+        kind: 'gist',
+        location: `gist:${meta.id}`,
+        gistId: meta.id,
+        updatedAt: meta.updated_at,
+      };
+    } catch (err) {
+      if (err instanceof GistSyncError) {
+        throw new DataSourceError(describeGistWriteError(err));
+      }
+      throw err;
+    }
+  }
+
+  const filePath = loaded.source.location;
+  const backupPath = `${filePath}.bak`;
+  try {
+    await copyFile(filePath, backupPath);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code !== 'ENOENT') {
+      throw new DataSourceError(
+        `写入前备份本地文件失败（${backupPath}）：${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
+  const tempPath = `${filePath}.tmp-${process.pid}-${Date.now()}`;
+  try {
+    await writeFile(tempPath, serialized, 'utf-8');
+    await rename(tempPath, filePath);
+  } catch (err) {
+    await rm(tempPath, { force: true }).catch(() => undefined);
+    throw new DataSourceError(
+      `写入本地备份失败（${filePath}）：${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+
+  return { kind: 'local', location: filePath };
 }

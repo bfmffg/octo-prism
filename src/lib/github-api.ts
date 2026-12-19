@@ -646,6 +646,63 @@ export async function upsertSyncGist(
 }
 
 /**
+ * Fetches full metadata for a single repository (used by the local MCP server when
+ * creating a bookmark from an "owner/name" reference).
+ */
+export async function fetchRepoDetails(
+  fullName: string,
+  token?: string,
+  signal?: AbortSignal,
+): Promise<GitHubRepoItem> {
+  const parts = fullName.split('/').map((p) => p.trim()).filter(Boolean);
+  if (parts.length !== 2) {
+    throw new GitHubApiError('Invalid repository name.', { status: 400 });
+  }
+
+  const headers: Record<string, string> = {
+    Accept: 'application/vnd.github+json',
+    'X-GitHub-Api-Version': '2022-11-28',
+  };
+
+  if (token?.trim()) {
+    headers.Authorization = `Bearer ${token.trim()}`;
+  }
+
+  const response = await fetch(
+    `https://api.github.com/repos/${encodeURIComponent(parts[0])}/${encodeURIComponent(parts[1])}`,
+    {
+      method: 'GET',
+      headers,
+      signal,
+    },
+  );
+
+  const rateLimit = parseRateLimitHeaders(response.headers);
+
+  if (!response.ok) {
+    let message = `Failed to fetch repository (${response.status})`;
+    try {
+      const body = (await response.json()) as { message?: string };
+      if (body?.message) message = body.message;
+    } catch {
+      // ignore json parse errors
+    }
+    const isRateLimit =
+      response.status === 429 ||
+      (response.status === 403 &&
+        (rateLimit?.remaining === 0 || message.toLowerCase().includes('rate limit')));
+    throw new GitHubApiError(message, {
+      status: response.status,
+      isRateLimit,
+      isAuthRequired: response.status === 401,
+      rateLimit,
+    });
+  }
+
+  return (await response.json()) as GitHubRepoItem;
+}
+
+/**
  * Fetches a repository's raw README markdown text.
  * Automatically reuses the user's GitHub Token when available.
  * Returns an empty string if the repository has no README (404).

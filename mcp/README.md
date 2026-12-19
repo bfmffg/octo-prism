@@ -33,7 +33,8 @@ After building, add this to your MCP client config (Cursor `mcp.json`, Claude De
       "args": ["<absolute-path-to-repo>/mcp/dist/index.js"],
       "env": {
         "GITHUB_TOKEN": "github_pat_xxx",
-        "OCTOPRISM_BACKUP_PATH": "<optional-path-to-octoprism-backup.json>"
+        "OCTOPRISM_BACKUP_PATH": "<optional-path-to-octoprism-backup.json>",
+        "OCTOPRISM_ALLOW_WRITE": "false"
       }
     }
   }
@@ -58,9 +59,10 @@ Once published to npm, you can also run it with `npx`:
 
 | Variable | Required | Description |
 | --- | --- | --- |
-| `GITHUB_TOKEN` | No | GitHub PAT. Raises search limits, enables `list_my_stars`, and enables reading the private sync Gist. Only read from the process environment; never written to disk, Gist, or returned to the model. |
-| `OCTOPRISM_BACKUP_PATH` | No | Path to a backup JSON exported from OctoPrism (**Settings → Export Backup**). Used as an offline fallback when no Gist is available. |
+| `GITHUB_TOKEN` | No | GitHub PAT. Raises search limits, enables `list_my_stars`, and enables reading/writing the private sync Gist. Only read from the process environment; never written to disk, Gist, or returned to the model. |
+| `OCTOPRISM_BACKUP_PATH` | No | Path to a backup JSON exported from OctoPrism (**Settings → Export Backup**). Used as an offline fallback when no Gist is available; also the write target when no Gist is found. |
 | `OCTOPRISM_GIST_ID` | No | Pin a specific sync Gist id to skip the Gist list lookup. Useful when the account has many gists. |
+| `OCTOPRISM_ALLOW_WRITE` | No | Set to `true` to enable the write tools (`add_bookmark`, `save_search`). Defaults to disabled, so the server is read-only unless you explicitly opt in. |
 
 ### Personal data source priority
 
@@ -69,7 +71,9 @@ Once published to npm, you can also run it with `npx`:
 
 If neither is configured, GitHub search tools still work anonymously; bookmark/saved-search tools return an actionable error explaining how to configure a data source.
 
-## Tools (Phase 1 · read-only)
+## Tools
+
+### Read-only tools
 
 | Tool | Description |
 | --- | --- |
@@ -81,6 +85,19 @@ If neither is configured, GitHub search tools still work anonymously; bookmark/s
 | `list_saved_searches` | List saved search queries with dimension, sort, folder and radar snapshot metadata (`lastSeenCount`, `lastCheckedAt`, `lastNewCount`). |
 | `run_saved_search` | Execute a saved search against GitHub and compare page-1 results with its `lastSeenIds` snapshot to report new items. Read-only: never writes `lastSeenIds` or `lastCheckedAt`. |
 
+### Write tools (require `OCTOPRISM_ALLOW_WRITE=true`)
+
+| Tool | Description |
+| --- | --- |
+| `add_bookmark` | Add a repository (fetches metadata automatically from `owner/name` or a GitHub URL) or an explicit issue/user item to personal bookmarks, with optional `folder`, `note`, `tags`. Unknown folders error unless `create_folder: true`. If the same URL is already bookmarked, the existing entry is updated in place (keeps its id and `savedAt`). |
+| `save_search` | Save a search query (`title`, `query`, `dimension`, `sort`, `order`, optional `folder` / `create_folder`) into personal saved searches. If a search with the same dimension and query already exists, it is updated instead of duplicated. |
+
+Write behavior:
+
+- **Gist target**: PATCHes the existing sync Gist only — it never creates a new Gist. The token is sent only in the `Authorization` header and never appears in the payload.
+- **Local backup target**: writes atomically (temp file + rename) and keeps a copy of the previous version at `<backup-file>.bak` before overwriting.
+- **Read-modify-write**: each write reloads the latest data first, then merges by URL / query. Avoid editing the same bookmark or saved search in the web app at the same moment; web auto-sync pushes the whole payload and can overwrite concurrent MCP writes (last write wins).
+
 ### Resources
 
 | URI | Description |
@@ -91,13 +108,18 @@ If neither is configured, GitHub search tools still work anonymously; bookmark/s
 ## Security & boundaries
 
 - **Credential isolation**: `GITHUB_TOKEN` is only read from the process environment. It is never included in tool results, resources, error messages, Gist content, or local files.
-- **Read-only by design**: Phase 1 exposes no write tools. Any future write tool (`add_bookmark`, `save_search`) will require an explicit opt-in such as `OCTOPRISM_ALLOW_WRITE=true`.
+- **Write protection**: `add_bookmark` and `save_search` refuse to run unless `OCTOPRISM_ALLOW_WRITE=true` is explicitly set in the server environment, and only ever write back to the same data source that was read (existing sync Gist or the configured local backup file).
 - **Untrusted external content**: `get_repo_readme` wraps README text in a `<repo_readme>` boundary and states that it must be treated as data, not instructions. Closing tags inside the README are neutralized.
 - **Token safety in logs**: stdout is reserved for JSON-RPC; diagnostics go to stderr and never contain secrets.
 
 ## Notes on syncing with the web app
 
-The web app currently **pushes** changes to the Gist (manual sync or 5-second debounced auto-sync) and **pulls** only when you click **Restore from Cloud** in **Settings → Cloud Sync**. Phase 1 only reads the Gist, so anything you add in the web app is visible to the MCP server immediately after it syncs; there are no MCP-side writes yet.
+The web app currently **pushes** changes to the Gist (manual sync or 5-second debounced auto-sync) and **pulls** only when you click **Restore from Cloud** in **Settings → Cloud Sync**. After an MCP write:
+
+- **Gist target**: refresh the web app and click **Restore from Cloud** to load the changes. There is no automatic pull yet.
+- **Local backup target**: load the file via **Import Backup** in the web app.
+
+Each write tool result includes a `hint` reminding the caller of this step.
 
 ## Development
 
@@ -105,7 +127,7 @@ The web app currently **pushes** changes to the Gist (manual sync or 5-second de
 pnpm -C mcp typecheck     # tsc --noEmit
 pnpm -C mcp build         # esbuild bundle -> dist/index.js
 pnpm -C mcp dev           # rebuild on change
-pnpm -C mcp smoke         # offline end-to-end stdio test (mock README + local backup fixture)
+pnpm -C mcp smoke         # offline end-to-end stdio test (mock GitHub/Gist API, write-back, local backup fixture)
 pnpm -C mcp smoke -- --network   # also exercise live GitHub search/README/saved-search calls
 ```
 

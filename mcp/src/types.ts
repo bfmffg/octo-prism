@@ -60,6 +60,8 @@ export interface BackupPayload {
 export interface DataSourceInfo {
   kind: 'gist' | 'local';
   location: string;
+  /** Present when kind === 'gist'; used to PATCH the same sync gist on write-back. */
+  gistId?: string;
   updatedAt?: string;
 }
 

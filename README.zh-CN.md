@@ -89,14 +89,15 @@ pnpm -C mcp build
       "command": "node",
       "args": ["<仓库绝对路径>/mcp/dist/index.js"],
       "env": {
-        "GITHUB_TOKEN": "github_pat_xxx"
+        "GITHUB_TOKEN": "github_pat_xxx",
+        "OCTOPRISM_ALLOW_WRITE": "false"
       }
     }
   }
 }
 ```
 
-`GITHUB_TOKEN` 可选（不配置也能以匿名方式检索 GitHub，`10 次/分钟`）；配置 `OCTOPRISM_BACKUP_PATH` 可改用网页端导出的本地备份文件作为数据源。第一阶段为只读：提供 `search_github`、`get_repo_readme`、`list_my_stars`、`list_bookmarks`、`search_bookmarks`、`list_saved_searches`、`run_saved_search` 七个工具，以及 `octoprism://bookmarks`、`octoprism://saved-searches` 两个资源。完整工具表、环境变量与安全说明见 [`mcp/README.md`](./mcp/README.md)。
+`GITHUB_TOKEN` 可选（不配置也能以匿名方式检索 GitHub，`10 次/分钟`）；配置 `OCTOPRISM_BACKUP_PATH` 可改用网页端导出的本地备份文件作为数据源。只读工具：`search_github`、`get_repo_readme`、`list_my_stars`、`list_bookmarks`、`search_bookmarks`、`list_saved_searches`、`run_saved_search`，以及 `octoprism://bookmarks`、`octoprism://saved-searches` 两个资源。写回工具 `add_bookmark`、`save_search` 会把改动写回私有同步 Gist（或本地备份文件，采用原子写入并保留 `.bak` 备份），默认关闭，需显式设置 `OCTOPRISM_ALLOW_WRITE=true` 才启用。完整工具表、环境变量与安全说明见 [`mcp/README.md`](./mcp/README.md)。
 
 ## 常见问题
 

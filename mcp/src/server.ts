@@ -2,9 +2,11 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import {
   fetchAuthenticatedUserStars,
+  fetchRepoDetails,
   fetchRepoReadme,
   GitHubApiError,
   searchGitHub,
+  type GitHubRepoItem,
   type GitHubSearchItem,
   type SearchDimension,
 } from '../../src/lib/github-api.ts';
@@ -18,18 +20,22 @@ import {
   jsonResult,
   textResult,
 } from './format.ts';
-import { DataSourceError, loadBackup } from './storage.ts';
+import { DataSourceError, loadBackup, persistBackup } from './storage.ts';
 import type {
   BackupPayload,
   BookmarkedItem,
   BookmarkType,
   CollectionFolder,
+  DataSourceInfo,
   LoadedBackup,
   SavedCommand,
 } from './types.ts';
 
 const SERVER_NAME = 'octoprism';
 const SERVER_VERSION = '0.1.0';
+
+const WRITE_DISABLED_MESSAGE =
+  '写入功能未启用：请在 MCP 客户端配置的环境变量中设置 OCTOPRISM_ALLOW_WRITE=true 并重启服务。写回还需要可写数据源（私有同步 Gist，或 OCTOPRISM_BACKUP_PATH 指向的本地备份文件）。';
 
 function errorMessage(err: unknown): string {
   if (err instanceof GitHubApiError) {
@@ -76,6 +82,54 @@ function findFolder(
 
 function folderNames(folders: CollectionFolder[]): string {
   return folders.length > 0 ? folders.map((folder) => folder.name).join(', ') : '(none)';
+}
+
+function createId(prefix: string): string {
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function normalizeTags(tags: string[] | undefined): string[] {
+  if (!Array.isArray(tags)) return [];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const raw of tags) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(trimmed);
+  }
+  return result;
+}
+
+function resolveFolderForWrite(
+  folders: CollectionFolder[],
+  ref: string | undefined,
+  createIfMissing: boolean,
+  options: { label: string; idPrefix: string },
+): { folder: CollectionFolder | null; created: boolean } {
+  if (!ref?.trim()) return { folder: null, created: false };
+  const existing = findFolder(folders, ref);
+  if (existing) return { folder: existing, created: false };
+  if (!createIfMissing) {
+    throw new DataSourceError(
+      `未找到${options.label} "${ref.trim()}"。可用文件夹：${folderNames(folders)}。如需新建，请传 create_folder: true。`,
+    );
+  }
+  const folder: CollectionFolder = {
+    id: createId(options.idPrefix),
+    name: ref.trim(),
+    createdAt: Date.now(),
+  };
+  folders.push(folder);
+  return { folder, created: true };
+}
+
+function writeHint(source: DataSourceInfo): string {
+  return source.kind === 'gist'
+    ? '已写入私有同步 Gist。网页端目前不会自动拉取：请在 设置 → 云端同步 中点击「从云端恢复」后查看。'
+    : '已写入本地备份文件（原文件已备份为 .bak）。网页端需在 设置 → 导入备份 中选择该文件后查看。';
 }
 
 function folderSummaries(folders: CollectionFolder[], items: Array<{ folderId?: string | null }>) {
@@ -553,6 +607,312 @@ export function createOctoPrismServer(config: ServerConfig): McpServer {
             isNew: seenSet ? newFlags[index] : undefined,
           })),
           note: 'Read-only comparison: lastSeenIds and lastCheckedAt in OctoPrism are not modified.',
+        });
+      } catch (err) {
+        return jsonResult({ error: errorMessage(err) }, true);
+      }
+    },
+  );
+
+  // ---------------------------------------------------------------------------
+  // Personal data write tools (Phase 2 · requires OCTOPRISM_ALLOW_WRITE=true)
+  // ---------------------------------------------------------------------------
+
+  server.registerTool(
+    'add_bookmark',
+    {
+      title: 'Add a bookmark',
+      description:
+        'Add a repository (or an issue / user) to personal OctoPrism bookmarks, with optional folder, tags and note. For repositories, metadata (description, stars, language, avatar) is fetched automatically. If the same URL is already bookmarked it is updated instead of duplicated. Disabled unless the server is started with OCTOPRISM_ALLOW_WRITE=true.',
+      inputSchema: {
+        repo: z
+          .string()
+          .optional()
+          .describe(
+            'Repository to bookmark in "owner/name" form or as a GitHub URL. Metadata is fetched automatically.',
+          ),
+        type: z
+          .enum(['repo', 'issue', 'user'])
+          .optional()
+          .describe('Bookmark type when not using repo (default "repo").'),
+        url: z.string().optional().describe('Item URL. Required when repo is omitted.'),
+        title: z.string().optional().describe('Item title. Required when repo is omitted.'),
+        subtitle: z.string().optional().describe('Optional subtitle / description.'),
+        avatar_url: z.string().optional().describe('Optional avatar URL.'),
+        language: z.string().optional().describe('Optional primary language.'),
+        stars: z.number().int().min(0).optional().describe('Optional star count.'),
+        folder: z
+          .string()
+          .optional()
+          .describe('Bookmark folder name or id. Unknown folders error unless create_folder is true.'),
+        create_folder: z
+          .boolean()
+          .default(false)
+          .describe('Create the bookmark folder when it does not exist (default false).'),
+        note: z
+          .string()
+          .optional()
+          .describe('Personal note explaining why this item is worth keeping.'),
+        tags: z
+          .array(z.string())
+          .optional()
+          .describe('Tags for the bookmark. On update, omit to keep existing tags.'),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+    },
+    async ({
+      repo,
+      type,
+      url,
+      title,
+      subtitle,
+      avatar_url,
+      language,
+      stars,
+      folder,
+      create_folder,
+      note,
+      tags,
+    }) => {
+      if (!config.allowWrite) {
+        return jsonResult({ error: WRITE_DISABLED_MESSAGE }, true);
+      }
+
+      try {
+        const loaded = await loadBackup(config);
+        const payload = loaded.payload;
+        const now = Date.now();
+        let entry: BookmarkedItem;
+        let metadataFetched: boolean | undefined;
+        let warning: string | undefined;
+
+        if (repo?.trim()) {
+          const fullName = parseRepoFullName(repo);
+          if (!fullName) {
+            throw new DataSourceError('无效的仓库名：请使用 "owner/name" 形式或 GitHub 仓库 URL。');
+          }
+
+          let details: GitHubRepoItem | null = null;
+          try {
+            details = await fetchRepoDetails(fullName, config.token || undefined);
+            metadataFetched = true;
+          } catch (err) {
+            if (err instanceof GitHubApiError && err.status === 404) {
+              throw new DataSourceError(
+                `未找到仓库 ${fullName}（可能是私有仓库、已删除或名称有误）。`,
+              );
+            }
+            metadataFetched = false;
+            warning = `无法获取仓库元数据（${errorMessage(err)}），已使用最小信息创建书签。`;
+          }
+
+          if (details) {
+            entry = {
+              id: `repo:${details.id}`,
+              type: 'repo',
+              title: details.full_name,
+              subtitle: details.description ?? '',
+              url: details.html_url,
+              avatarUrl: details.owner?.avatar_url || undefined,
+              language: details.language,
+              stars: details.stargazers_count,
+              folderId: null,
+              note: note ?? '',
+              tags: normalizeTags(tags),
+              savedAt: now,
+            };
+          } else {
+            entry = {
+              id: `repo:${fullName.toLowerCase()}`,
+              type: 'repo',
+              title: title?.trim() || fullName,
+              subtitle: subtitle ?? '',
+              url: url?.trim() || `https://github.com/${fullName}`,
+              avatarUrl: avatar_url?.trim() || undefined,
+              language: language ?? undefined,
+              stars: typeof stars === 'number' ? stars : undefined,
+              folderId: null,
+              note: note ?? '',
+              tags: normalizeTags(tags),
+              savedAt: now,
+            };
+          }
+        } else {
+          if (!url?.trim() || !title?.trim()) {
+            throw new DataSourceError(
+              '请提供 repo（owner/name 或 GitHub URL），或同时提供 type、url、title。',
+            );
+          }
+          const bookmarkType: BookmarkType = type ?? 'repo';
+          entry = {
+            id: `${bookmarkType}:${url.trim()}`,
+            type: bookmarkType,
+            title: title.trim(),
+            subtitle: subtitle ?? '',
+            url: url.trim(),
+            avatarUrl: avatar_url?.trim() || undefined,
+            language: language ?? undefined,
+            stars: typeof stars === 'number' ? stars : undefined,
+            folderId: null,
+            note: note ?? '',
+            tags: normalizeTags(tags),
+            savedAt: now,
+          };
+        }
+
+        const { folder: targetFolder, created: folderCreated } = resolveFolderForWrite(
+          payload.bookmarkFolders,
+          folder,
+          create_folder ?? false,
+          { label: '收藏夹', idPrefix: 'bf' },
+        );
+
+        const existingIndex = payload.bookmarks.findIndex(
+          (bookmark) =>
+            bookmark.url.toLowerCase() === entry.url.toLowerCase() ||
+            bookmark.id === entry.id,
+        );
+
+        let action: 'created' | 'updated';
+        let finalBookmark: BookmarkedItem;
+
+        if (existingIndex >= 0) {
+          const existing = payload.bookmarks[existingIndex];
+          finalBookmark = {
+            ...existing,
+            ...entry,
+            id: existing.id,
+            folderId: targetFolder ? targetFolder.id : (existing.folderId ?? null),
+            note: note !== undefined ? note : (existing.note ?? ''),
+            tags: tags !== undefined ? normalizeTags(tags) : (existing.tags ?? []),
+            savedAt: existing.savedAt,
+          };
+          payload.bookmarks[existingIndex] = finalBookmark;
+          action = 'updated';
+        } else {
+          finalBookmark = {
+            ...entry,
+            folderId: targetFolder?.id ?? null,
+          };
+          payload.bookmarks = [finalBookmark, ...payload.bookmarks];
+          action = 'created';
+        }
+
+        const source = await persistBackup(config, loaded, payload);
+
+        return jsonResult({
+          action,
+          source,
+          bookmark: withBookmarkFolder(finalBookmark, payload.bookmarkFolders),
+          ...(folderCreated && targetFolder ? { folderCreated: targetFolder } : {}),
+          ...(metadataFetched !== undefined ? { metadataFetched } : {}),
+          ...(warning ? { warning } : {}),
+          hint: writeHint(source),
+        });
+      } catch (err) {
+        return jsonResult({ error: errorMessage(err) }, true);
+      }
+    },
+  );
+
+  server.registerTool(
+    'save_search',
+    {
+      title: 'Save a search',
+      description:
+        'Save a GitHub search query into personal OctoPrism saved searches, with optional folder, sort and order. If a saved search with the same dimension and query already exists it is updated instead of duplicated. Disabled unless the server is started with OCTOPRISM_ALLOW_WRITE=true.',
+      inputSchema: {
+        title: z.string().min(1).describe('Display title for the saved search.'),
+        query: z
+          .string()
+          .min(1)
+          .describe('GitHub search query, including native qualifiers such as language: or stars:>.'),
+        dimension: z
+          .enum(['repositories', 'issues', 'users'])
+          .default('repositories')
+          .describe('Search dimension (default repositories).'),
+        sort: z
+          .string()
+          .optional()
+          .describe('Sort field (e.g. stars, updated, best-match). Defaults to best-match on create.'),
+        order: z.enum(['desc', 'asc']).optional().describe('Sort order. Defaults to desc on create.'),
+        folder: z
+          .string()
+          .optional()
+          .describe('Command folder name or id. Unknown folders error unless create_folder is true.'),
+        create_folder: z
+          .boolean()
+          .default(false)
+          .describe('Create the command folder when it does not exist (default false).'),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+    },
+    async ({ title, query, dimension, sort, order, folder, create_folder }) => {
+      if (!config.allowWrite) {
+        return jsonResult({ error: WRITE_DISABLED_MESSAGE }, true);
+      }
+
+      try {
+        const loaded = await loadBackup(config);
+        const payload = loaded.payload;
+        const dim: SearchDimension = dimension ?? 'repositories';
+        const trimmedTitle = title.trim();
+        const trimmedQuery = query.trim();
+        if (!trimmedTitle || !trimmedQuery) {
+          throw new DataSourceError('title 和 query 都不能为空。');
+        }
+
+        const { folder: targetFolder, created: folderCreated } = resolveFolderForWrite(
+          payload.commandFolders,
+          folder,
+          create_folder ?? false,
+          { label: '搜索方案文件夹', idPrefix: 'cf' },
+        );
+
+        const existing = payload.savedCommands.find(
+          (command) =>
+            command.dimension === dim &&
+            command.query.trim().toLowerCase() === trimmedQuery.toLowerCase(),
+        );
+
+        let action: 'created' | 'updated';
+        let finalCommand: SavedCommand;
+
+        if (existing) {
+          finalCommand = {
+            ...existing,
+            title: trimmedTitle,
+            ...(targetFolder ? { folderId: targetFolder.id } : {}),
+            ...(sort?.trim() ? { sort: sort.trim() } : {}),
+            ...(order ? { order } : {}),
+          };
+          payload.savedCommands = payload.savedCommands.map((command) =>
+            command.id === existing.id ? finalCommand : command,
+          );
+          action = 'updated';
+        } else {
+          finalCommand = {
+            id: createId('cmd'),
+            title: trimmedTitle,
+            dimension: dim,
+            query: trimmedQuery,
+            sort: sort?.trim() || 'best-match',
+            order: order ?? 'desc',
+            folderId: targetFolder?.id ?? null,
+            createdAt: Date.now(),
+          };
+          payload.savedCommands = [finalCommand, ...payload.savedCommands];
+          action = 'created';
+        }
+
+        const source = await persistBackup(config, loaded, payload);
+
+        return jsonResult({
+          action,
+          source,
+          savedSearch: withCommandFolder(finalCommand, payload.commandFolders),
+          ...(folderCreated && targetFolder ? { folderCreated: targetFolder } : {}),
+          hint: writeHint(source),
         });
       } catch (err) {
         return jsonResult({ error: errorMessage(err) }, true);
