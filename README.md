@@ -71,6 +71,33 @@ Open directly in your browser — pure frontend, zero backend, no installation r
 3. **Build Your Personal Workbench** — Tailor **Curated Presets** locally (or reset to defaults anytime); save high-frequency queries into **Saved Searches** by folder; bookmark repos, issues, or developers into **Bookmarks** with private notes and tags.
 4. **Sync & Backup Across Devices** — Enable **Auto-sync** in **Settings → Cloud Sync** to roam seamlessly via your private GitHub Gist, or use **Export Backup / Import Backup** anytime for offline archiving.
 
+## MCP Server (Agent Integration)
+
+OctoPrism also ships an optional local **stdio MCP server** in [`mcp/`](./mcp/README.md). It talks directly to `api.github.com` with Node's built-in `fetch` — no backend required — and lets MCP-capable AI clients (Cursor, Claude Desktop, Antigravity, etc.) search GitHub, read cleaned READMEs, and access your OctoPrism bookmarks and saved searches from your private sync Gist (or a local backup file).
+
+```bash
+pnpm -C mcp install
+pnpm -C mcp build
+```
+
+Add it to your MCP client config:
+
+```json
+{
+  "mcpServers": {
+    "octoprism": {
+      "command": "node",
+      "args": ["<absolute-path-to-repo>/mcp/dist/index.js"],
+      "env": {
+        "GITHUB_TOKEN": "github_pat_xxx"
+      }
+    }
+  }
+}
+```
+
+`GITHUB_TOKEN` is optional (anonymous GitHub search still works at `10 req/min`); setting `OCTOPRISM_BACKUP_PATH` points the server at an exported backup file instead of Gist sync. Phase 1 is read-only: `search_github`, `get_repo_readme`, `list_my_stars`, `list_bookmarks`, `search_bookmarks`, `list_saved_searches`, `run_saved_search`, plus the `octoprism://bookmarks` and `octoprism://saved-searches` resources. See [`mcp/README.md`](./mcp/README.md) for the full tool table, environment variables, and security notes.
+
 ## FAQ
 
 <details>

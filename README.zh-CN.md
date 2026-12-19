@@ -71,6 +71,33 @@
 3. **打造个人工作台**：「精选预设场景」支持本地微调、隐藏与一键恢复默认；可将高频专属检索（如开源悬赏、技术选型雷达等）保存进「我的搜索方案」并按文件夹管理；在结果卡片上点击书签即可收入「我的收藏夹」并附加私人备注与自定义标签。
 4. **跨设备同步与备份**：在「设置 → 云端同步」中开启自动同步，即可通过个人私有 Gist 免费漫游；也可随时使用「导出备份 / 导入备份」进行离线备份与迁移。
 
+## MCP 服务（Agent 集成）
+
+OctoPrism 在 [`mcp/`](./mcp/README.md) 目录下提供一个可选的本地 **stdio MCP 服务**。它直接通过 Node 内置 `fetch` 访问 `api.github.com`，无需任何后端，即可让 Cursor、Claude Desktop、Antigravity 等支持 MCP 的 AI 客户端检索 GitHub、读取清洗后的 README，并从你的私有同步 Gist（或本地备份文件）读取个人收藏夹与搜索方案。
+
+```bash
+pnpm -C mcp install
+pnpm -C mcp build
+```
+
+在 MCP 客户端配置中加入：
+
+```json
+{
+  "mcpServers": {
+    "octoprism": {
+      "command": "node",
+      "args": ["<仓库绝对路径>/mcp/dist/index.js"],
+      "env": {
+        "GITHUB_TOKEN": "github_pat_xxx"
+      }
+    }
+  }
+}
+```
+
+`GITHUB_TOKEN` 可选（不配置也能以匿名方式检索 GitHub，`10 次/分钟`）；配置 `OCTOPRISM_BACKUP_PATH` 可改用网页端导出的本地备份文件作为数据源。第一阶段为只读：提供 `search_github`、`get_repo_readme`、`list_my_stars`、`list_bookmarks`、`search_bookmarks`、`list_saved_searches`、`run_saved_search` 七个工具，以及 `octoprism://bookmarks`、`octoprism://saved-searches` 两个资源。完整工具表、环境变量与安全说明见 [`mcp/README.md`](./mcp/README.md)。
+
 ## 常见问题
 
 <details>

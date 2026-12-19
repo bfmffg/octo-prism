@@ -8,6 +8,8 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "typecheck": "tsc -b --noEmit",
+    "mcp:build": "pnpm -C mcp build",
+    "mcp:smoke": "pnpm -C mcp smoke",
     "capture:docs": "node scripts/capture-docs.mjs",
     "record:demo": "node scripts/record-demo.mjs"
   },
