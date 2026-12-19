@@ -690,3 +690,64 @@ export async function fetchRepoReadme(
 
   return response.text();
 }
+
+/**
+ * Fetches one page of repositories starred by the authenticated user.
+ */
+export async function fetchAuthenticatedUserStars(params: {
+  token: string;
+  page?: number;
+  perPage?: number;
+  signal?: AbortSignal;
+}): Promise<{
+  items: GitHubRepoItem[];
+  hasMore: boolean;
+  rateLimit: RateLimitInfo | null;
+}> {
+  const cleaned = params.token.trim();
+  if (!cleaned) {
+    throw new GitHubApiError('Missing GitHub token.', {
+      status: 401,
+      isAuthRequired: true,
+    });
+  }
+
+  const page = params.page ?? 1;
+  const perPage = Math.min(Math.max(params.perPage ?? 50, 1), 100);
+  const url = `https://api.github.com/user/starred?per_page=${perPage}&page=${page}&sort=created&direction=desc`;
+
+  const response = await fetch(url, {
+    method: 'GET',
+    headers: {
+      Accept: 'application/vnd.github+json',
+      Authorization: `Bearer ${cleaned}`,
+      'X-GitHub-Api-Version': '2022-11-28',
+    },
+    signal: params.signal,
+  });
+
+  const rateLimit = parseRateLimitHeaders(response.headers);
+
+  if (!response.ok) {
+    let message = `Failed to fetch starred repositories (${response.status})`;
+    try {
+      const body = (await response.json()) as { message?: string };
+      if (body?.message) message = body.message;
+    } catch {
+      // ignore json parse errors
+    }
+    throw new GitHubApiError(message, {
+      status: response.status,
+      isAuthRequired: response.status === 401,
+      isRateLimit: response.status === 403 || response.status === 429,
+      rateLimit,
+    });
+  }
+
+  const data = (await response.json()) as GitHubRepoItem[];
+  const items = Array.isArray(data) ? data : [];
+  const linkHeader = response.headers.get('link') ?? '';
+  const hasMore = linkHeader.includes('rel="next"') || items.length === perPage;
+
+  return { items, hasMore, rateLimit };
+}

@@ -10,6 +10,7 @@ import {
   ExternalLink,
   Loader2,
   Search,
+  Share2,
   Sparkles,
   X,
 } from 'lucide-react';
@@ -39,6 +40,7 @@ import {
 } from '@/features/query-builder/query-parser';
 import { AiClientError, generateGitHubQueryFromNL } from '@/lib/ai-client';
 import { buildGitHubWebSearchUrl } from '@/lib/github-api';
+import { buildShareSearchUrl } from '@/lib/share-link';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
 
 export function CommandBar({
@@ -111,6 +113,7 @@ export function CommandBar({
   };
 
   const [copied, setCopied] = useState(false);
+  const [sharedToast, setSharedToast] = useState(false);
   const [saveDialogOpen, setSaveDialogOpen] = useState(false);
   const [commandTitle, setCommandTitle] = useState('');
   const [selectedFolderId, setSelectedFolderId] = useState<string>('__none__');
@@ -142,6 +145,23 @@ export function CommandBar({
     if (!query.trim()) return;
     const url = buildGitHubWebSearchUrl(dimension, query, sort, order);
     window.open(url, '_blank', 'noopener,noreferrer');
+  };
+
+  const handleShareLink = async () => {
+    if (!query.trim()) return;
+    try {
+      const shareUrl = buildShareSearchUrl({
+        dimension,
+        query: query.trim(),
+        sort,
+        order,
+      });
+      await navigator.clipboard.writeText(shareUrl);
+      setSharedToast(true);
+      setTimeout(() => setSharedToast(false), 1800);
+    } catch {
+      // ignore clipboard errors
+    }
   };
 
   const handleOpenSaveDialog = () => {
@@ -313,6 +333,30 @@ export function CommandBar({
                 }
               />
               <TooltipContent>{t('commandBar.toggleSyntax')}</TooltipContent>
+            </Tooltip>
+
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    onClick={handleShareLink}
+                    disabled={!query.trim()}
+                    className="text-muted-foreground hover:text-foreground"
+                  >
+                    {sharedToast ? (
+                      <Check className="size-3.5 text-emerald-500" />
+                    ) : (
+                      <Share2 className="size-3.5" />
+                    )}
+                  </Button>
+                }
+              />
+              <TooltipContent>
+                {sharedToast ? t('commandBar.sharedSuccess') : t('commandBar.shareLink')}
+              </TooltipContent>
             </Tooltip>
 
             <Tooltip>

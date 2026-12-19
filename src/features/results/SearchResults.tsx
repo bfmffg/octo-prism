@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import {
@@ -14,6 +14,7 @@ import {
   ExternalLink,
   Folder,
   FolderPlus,
+  GitCompareArrows,
   GitFork,
   GitPullRequest,
   KeyRound,
@@ -140,8 +141,29 @@ export function SearchResults({
   const language = useWorkbenchStore((s) => s.language);
   const page = useWorkbenchStore((s) => s.page);
   const setPage = useWorkbenchStore((s) => s.setPage);
+  const activeCommandId = useWorkbenchStore((s) => s.activeCommandId);
+  const newRadarIds = useWorkbenchStore((s) => s.newRadarIds);
+  const recordCommandSnapshot = useWorkbenchStore((s) => s.recordCommandSnapshot);
   const openSettingsToGitHub = useWorkbenchStore((s) => s.openSettingsToGitHub);
   const clearGithubAuth = useWorkbenchStore((s) => s.clearGithubAuth);
+
+  const data = queryResult.data;
+  const items = data?.items ?? [];
+
+  // Record radar diff snapshot once per active saved command page-1 fetch
+  const lastSnapshotKeyRef = useRef<string>('');
+  useEffect(() => {
+    if (!activeCommandId || page !== 1 || !data || queryResult.isFetching) return;
+    const itemIds = data.items.map((item) => {
+      if (dimension === 'repositories') return `repo:${item.id}`;
+      if (dimension === 'issues') return `issue:${item.id}`;
+      return `user:${item.id}`;
+    });
+    const key = `${activeCommandId}:${data.items[0]?.id ?? 'empty'}:${itemIds.length}`;
+    if (lastSnapshotKeyRef.current === key) return;
+    lastSnapshotKeyRef.current = key;
+    recordCommandSnapshot(activeCommandId, itemIds);
+  }, [activeCommandId, page, data, queryResult.isFetching, dimension, recordCommandSnapshot]);
 
   if (!executedQuery.trim()) {
     return (
@@ -277,9 +299,6 @@ export function SearchResults({
     );
   }
 
-  const data = queryResult.data;
-  const items = data?.items ?? [];
-
   if (items.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center rounded-xl border border-border/60 bg-card/30 px-6 py-16 text-center">
@@ -293,16 +312,24 @@ export function SearchResults({
   }
 
   const totalPages = Math.min(50, Math.ceil((data?.total_count ?? 0) / 20)); // GitHub Search API caps at 1000 results
+  const newRadarSet = new Set(newRadarIds);
 
   return (
     <div className="space-y-3">
       {/* Subtle result meta header */}
-      <div className="flex items-center justify-between px-1 text-xs text-muted-foreground">
-        <span>
-          {t('results.totalCount', {
-            count: (data?.total_count ?? 0).toLocaleString(),
-          })}
-        </span>
+      <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-muted-foreground">
+        <div className="flex items-center gap-2">
+          <span>
+            {t('results.totalCount', {
+              count: (data?.total_count ?? 0).toLocaleString(),
+            })}
+          </span>
+          {activeCommandId && newRadarIds.length > 0 && (
+            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+              {t('radar.newFound', { count: newRadarIds.length })}
+            </span>
+          )}
+        </div>
         <span className="font-mono text-[11px] opacity-75">
           {t('results.showingPage', { page })}
           {totalPages > 1 ? ` / ${totalPages}` : ''}
@@ -318,16 +345,32 @@ export function SearchResults({
       >
         {dimension === 'repositories' &&
           (items as GitHubRepoItem[]).map((repo) => (
-            <RepoRow key={repo.id} repo={repo} locale={language} />
+            <RepoRow
+              key={repo.id}
+              repo={repo}
+              locale={language}
+              isNew={newRadarSet.has(`repo:${repo.id}`)}
+            />
           ))}
 
         {dimension === 'issues' &&
           (items as GitHubIssueItem[]).map((issue) => (
-            <IssueRow key={issue.id} issue={issue} locale={language} />
+            <IssueRow
+              key={issue.id}
+              issue={issue}
+              locale={language}
+              isNew={newRadarSet.has(`issue:${issue.id}`)}
+            />
           ))}
 
         {dimension === 'users' &&
-          (items as GitHubUserItem[]).map((user) => <UserRow key={user.id} user={user} />)}
+          (items as GitHubUserItem[]).map((user) => (
+            <UserRow
+              key={user.id}
+              user={user}
+              isNew={newRadarSet.has(`user:${user.id}`)}
+            />
+          ))}
       </div>
 
       {/* Pagination */}
@@ -365,13 +408,20 @@ export function SearchResults({
 function RepoRow({
   repo,
   locale,
+  isNew,
 }: {
   repo: GitHubRepoItem;
   locale: 'zh-CN' | 'en-US';
+  isNew?: boolean;
 }) {
   const { t } = useTranslation();
   const query = useWorkbenchStore((s) => s.query);
   const executeQuery = useWorkbenchStore((s) => s.executeQuery);
+  const compareRepos = useWorkbenchStore((s) => s.compareRepos);
+  const toggleCompareRepo = useWorkbenchStore((s) => s.toggleCompareRepo);
+
+  const isSelectedForCompare = compareRepos.some((r) => r.id === repo.id);
+  const compareFull = compareRepos.length >= 4 && !isSelectedForCompare;
 
   const langColor = repo.language ? LANGUAGE_COLORS[repo.language] ?? '#8b949e' : null;
 
@@ -404,6 +454,11 @@ function RepoRow({
           {repo.archived && (
             <span className="rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-500">
               Archived
+            </span>
+          )}
+          {isNew && (
+            <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-emerald-600 dark:text-emerald-400">
+              {t('radar.newBadge')}
             </span>
           )}
         </div>
@@ -461,6 +516,27 @@ function RepoRow({
       </div>
 
       <div className="flex shrink-0 items-center gap-1">
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          disabled={compareFull}
+          onClick={() => toggleCompareRepo(repo)}
+          title={
+            isSelectedForCompare
+              ? t('compare.removeFromCompare')
+              : compareFull
+                ? t('compare.limitReached')
+                : t('compare.addToCompare')
+          }
+          className={cn(
+            'text-muted-foreground hover:text-foreground',
+            isSelectedForCompare &&
+              'bg-amber-500/15 text-amber-600 hover:bg-amber-500/20 hover:text-amber-600 dark:text-amber-400 dark:hover:text-amber-400',
+          )}
+        >
+          <GitCompareArrows className="size-3.5" />
+        </Button>
         <BookmarkActionButton
           item={{
             id: `repo:${repo.id}`,
@@ -481,9 +557,11 @@ function RepoRow({
 function IssueRow({
   issue,
   locale,
+  isNew,
 }: {
   issue: GitHubIssueItem;
   locale: 'zh-CN' | 'en-US';
+  isNew?: boolean;
 }) {
   const { t } = useTranslation();
   const query = useWorkbenchStore((s) => s.query);
@@ -516,6 +594,11 @@ function IssueRow({
           {isUnassigned && (
             <span className="rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 text-[10.5px] font-medium text-emerald-600 dark:text-emerald-400">
               {t('results.unassignedBadge')}
+            </span>
+          )}
+          {isNew && (
+            <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-emerald-600 dark:text-emerald-400">
+              {t('radar.newBadge')}
             </span>
           )}
         </div>
@@ -585,7 +668,7 @@ function IssueRow({
   );
 }
 
-function UserRow({ user }: { user: GitHubUserItem }) {
+function UserRow({ user, isNew }: { user: GitHubUserItem; isNew?: boolean }) {
   const { t } = useTranslation();
 
   return (
@@ -611,6 +694,11 @@ function UserRow({ user }: { user: GitHubUserItem }) {
               <UserIcon className="size-2.5" />
               {user.type}
             </span>
+            {isNew && (
+              <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-emerald-600 dark:text-emerald-400">
+                {t('radar.newBadge')}
+              </span>
+            )}
           </div>
           <p className="truncate font-mono text-xs text-muted-foreground">{user.html_url}</p>
         </div>

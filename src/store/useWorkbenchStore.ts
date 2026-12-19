@@ -14,6 +14,7 @@ import {
   upsertSyncGist,
   type GistSyncErrorCode,
   type GitHubAuthenticatedUser,
+  type GitHubRepoItem,
   type RateLimitInfo,
   type SearchDimension,
 } from '@/lib/github-api';
@@ -42,6 +43,9 @@ export interface SavedCommand {
   order: 'desc' | 'asc';
   folderId?: string | null;
   createdAt: number;
+  lastSeenIds?: string[];
+  lastCheckedAt?: number;
+  lastNewCount?: number;
 }
 
 export interface BookmarkedItem {
@@ -107,6 +111,10 @@ interface WorkbenchState {
   // Active workbench session state (non-persisted)
   activeView: WorkbenchView;
   activePresetId: string | null;
+  activeCommandId: string | null;
+  newRadarIds: string[];
+  compareRepos: GitHubRepoItem[];
+  compareDrawerOpen: boolean;
   dimension: SearchDimension;
   query: string;
   executedQuery: string;
@@ -174,6 +182,19 @@ interface WorkbenchState {
   ) => void;
   deleteSavedCommand: (id: string) => void;
   loadSavedCommand: (cmd: SavedCommand) => void;
+  recordCommandSnapshot: (commandId: string, itemIds: string[]) => void;
+  applySharedSearch: (payload: {
+    dimension: SearchDimension;
+    query: string;
+    sort?: string;
+    order?: 'asc' | 'desc';
+  }) => void;
+
+  // Multi-repo comparison drawer (session-only)
+  toggleCompareRepo: (repo: GitHubRepoItem) => void;
+  removeCompareRepo: (repoId: number) => void;
+  clearCompareRepos: () => void;
+  setCompareDrawerOpen: (open: boolean) => void;
 
   // Bookmarks & bookmark folders
   createBookmarkFolder: (name: string) => CollectionFolder | null;
@@ -181,6 +202,9 @@ interface WorkbenchState {
   deleteBookmarkFolder: (id: string) => void;
   toggleBookmark: (item: Omit<BookmarkedItem, 'savedAt'>) => void;
   upsertBookmark: (item: Omit<BookmarkedItem, 'savedAt'>) => void;
+  importBookmarkedRepos: (
+    items: Array<Omit<BookmarkedItem, 'savedAt'> & { suggestedFolderName?: string }>,
+  ) => number;
   updateBookmark: (
     id: string,
     patch: Partial<Pick<BookmarkedItem, 'folderId' | 'note' | 'tags'>>,
@@ -414,6 +438,10 @@ export const useWorkbenchStore = create<WorkbenchState>()(
 
       activeView: 'search',
       activePresetId: DEFAULT_PRESET.id,
+      activeCommandId: null,
+      newRadarIds: [],
+      compareRepos: [],
+      compareDrawerOpen: false,
       dimension: DEFAULT_PRESET.dimension,
       query: INITIAL_QUERY,
       executedQuery: INITIAL_QUERY,
@@ -476,6 +504,8 @@ export const useWorkbenchStore = create<WorkbenchState>()(
         set({
           activeView: 'search',
           activePresetId: null,
+          activeCommandId: null,
+          newRadarIds: [],
           dimension,
           query: fallback.query,
           executedQuery: fallback.query,
@@ -489,12 +519,15 @@ export const useWorkbenchStore = create<WorkbenchState>()(
 
       executeQuery: (overrideQuery) => {
         const nextQuery = (overrideQuery ?? get().query).trim();
-        set({
+        set((s) => ({
           activeView: 'search',
           query: nextQuery,
           executedQuery: nextQuery,
           page: 1,
-        });
+          ...(nextQuery !== s.executedQuery
+            ? { activeCommandId: null, newRadarIds: [] }
+            : {}),
+        }));
       },
 
       setSort: (sort, order = 'desc') => set({ sort, order, page: 1 }),
@@ -506,6 +539,8 @@ export const useWorkbenchStore = create<WorkbenchState>()(
         set({
           activeView: 'search',
           activePresetId: preset.id,
+          activeCommandId: null,
+          newRadarIds: [],
           dimension: override?.tab ? normalizeDimension(override.tab) : preset.dimension,
           query: generated,
           executedQuery: generated,
@@ -721,6 +756,8 @@ export const useWorkbenchStore = create<WorkbenchState>()(
         set({
           activeView: 'search',
           activePresetId: null,
+          activeCommandId: cmd.id,
+          newRadarIds: [],
           dimension: normalizeDimension(cmd.dimension),
           query: cmd.query,
           executedQuery: cmd.query,
@@ -728,6 +765,127 @@ export const useWorkbenchStore = create<WorkbenchState>()(
           order: cmd.order,
           page: 1,
         }),
+
+      recordCommandSnapshot: (commandId, itemIds) => {
+        const state = get();
+        const cmd = state.savedCommands.find((c) => c.id === commandId);
+        if (!cmd || itemIds.length === 0) return;
+
+        const prevSeen = Array.isArray(cmd.lastSeenIds) ? cmd.lastSeenIds : null;
+        const prevSet = prevSeen ? new Set(prevSeen) : null;
+        const newIds = prevSet ? itemIds.filter((id) => !prevSet.has(id)) : [];
+        const merged = Array.from(new Set([...itemIds, ...(prevSeen ?? [])])).slice(0, 120);
+
+        set({
+          newRadarIds: newIds,
+          savedCommands: state.savedCommands.map((c) =>
+            c.id === commandId
+              ? {
+                  ...c,
+                  lastSeenIds: merged,
+                  lastCheckedAt: Date.now(),
+                  lastNewCount: newIds.length,
+                }
+              : c,
+          ),
+        });
+      },
+
+      applySharedSearch: (payload) => {
+        const dim = normalizeDimension(payload.dimension);
+        const fallback = DEFAULT_QUERY_BY_DIMENSION[dim];
+        const q = payload.query.trim();
+        if (!q) return;
+        set({
+          activeView: 'search',
+          activePresetId: null,
+          activeCommandId: null,
+          newRadarIds: [],
+          dimension: dim,
+          query: q,
+          executedQuery: q,
+          sort: payload.sort || fallback.sort,
+          order: payload.order || fallback.order,
+          page: 1,
+        });
+      },
+
+      toggleCompareRepo: (repo) =>
+        set((s) => {
+          const exists = s.compareRepos.some((r) => r.id === repo.id);
+          if (exists) {
+            return {
+              compareRepos: s.compareRepos.filter((r) => r.id !== repo.id),
+            };
+          }
+          if (s.compareRepos.length >= 4) return s;
+          return {
+            compareRepos: [...s.compareRepos, repo],
+          };
+        }),
+
+      removeCompareRepo: (repoId) =>
+        set((s) => {
+          const next = s.compareRepos.filter((r) => r.id !== repoId);
+          return {
+            compareRepos: next,
+            ...(next.length === 0 ? { compareDrawerOpen: false } : {}),
+          };
+        }),
+
+      clearCompareRepos: () =>
+        set({ compareRepos: [], compareDrawerOpen: false }),
+
+      setCompareDrawerOpen: (compareDrawerOpen) => set({ compareDrawerOpen }),
+
+      importBookmarkedRepos: (items) => {
+        if (items.length === 0) return 0;
+        const state = get();
+        const existingIds = new Set(state.bookmarks.map((b) => b.id));
+        const folderByName = new Map(
+          state.bookmarkFolders.map((f) => [f.name.trim().toLowerCase(), f]),
+        );
+        const nextFolders = [...state.bookmarkFolders];
+        const added: BookmarkedItem[] = [];
+        const now = Date.now();
+
+        for (const item of items) {
+          if (existingIds.has(item.id)) continue;
+          let folderId = item.folderId ?? null;
+          if (!folderId && item.suggestedFolderName?.trim()) {
+            const rawName = item.suggestedFolderName.trim();
+            const key = rawName.toLowerCase();
+            let folder = folderByName.get(key);
+            if (!folder) {
+              folder = {
+                id: createId('bf'),
+                name: rawName,
+                createdAt: now,
+              };
+              nextFolders.push(folder);
+              folderByName.set(key, folder);
+            }
+            folderId = folder.id;
+          }
+
+          const { suggestedFolderName: _ignored, ...rest } = item;
+          added.push({
+            ...rest,
+            folderId,
+            savedAt: now,
+          });
+          existingIds.add(item.id);
+        }
+
+        if (added.length === 0) return 0;
+
+        set({
+          bookmarkFolders: nextFolders,
+          bookmarks: [...added, ...state.bookmarks],
+          lastLocalMutationAt: now,
+        });
+        return added.length;
+      },
 
       createBookmarkFolder: (name) => {
         const trimmed = name.trim();

@@ -5,6 +5,7 @@ import { cn } from 'cn';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { CommandBar } from '@/components/CommandBar';
 import { CommandPalette } from '@/components/CommandPalette';
+import { CompareDrawer } from '@/components/CompareDrawer';
 import { SettingsModal } from '@/components/SettingsModal';
 import { Sidebar } from '@/components/Sidebar';
 import { QuickFilterBar } from '@/features/query-builder/QuickFilterBar';
@@ -21,6 +22,7 @@ import {
   GitHubApiError,
   type SearchDimension,
 } from '@/lib/github-api';
+import { parseShareSearchHash } from '@/lib/share-link';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
 
 const DIMENSIONS: {
@@ -47,10 +49,19 @@ export default function App() {
   const autoSyncEnabled = useWorkbenchStore((s) => s.autoSyncEnabled);
   const lastLocalMutationAt = useWorkbenchStore((s) => s.lastLocalMutationAt);
   const pushToCloudSync = useWorkbenchStore((s) => s.pushToCloudSync);
+  const applySharedSearch = useWorkbenchStore((s) => s.applySharedSearch);
 
   const [syntaxOpen, setSyntaxOpen] = useState(false);
 
   const queryResult = useGitHubSearchQuery();
+
+  // Hydrate shared search from URL hash on initial load (zero backend, zero secrets)
+  useEffect(() => {
+    const shared = parseShareSearchHash(window.location.hash);
+    if (shared) {
+      applySharedSearch(shared);
+    }
+  }, [applySharedSearch]);
 
   // 5-second debounced auto-sync when local collections/presets change
   useEffect(() => {
@@ -164,6 +175,7 @@ export default function App() {
 
         <SettingsModal />
         <CommandPalette />
+        <CompareDrawer />
       </div>
     </TooltipProvider>
   );

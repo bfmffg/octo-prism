@@ -4,11 +4,13 @@ import {
   Bookmark,
   Check,
   Copy,
+  Download,
   ExternalLink,
   Folder,
   FolderPlus,
   Pencil,
   Play,
+  Radar,
   Search,
   Star,
   StickyNote,
@@ -37,6 +39,7 @@ import {
 } from '@/components/ui/select';
 import { formatCompactNumber } from '@/lib/date';
 import type { SearchDimension } from '@/lib/github-api';
+import { StarsImportModal } from '@/features/results/StarsImportModal';
 import {
   useWorkbenchStore,
   type BookmarkedItem,
@@ -147,6 +150,12 @@ export function SavedCommandsView() {
                         {folderName}
                       </span>
                     )}
+                    {typeof cmd.lastNewCount === 'number' && cmd.lastNewCount > 0 && (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+                        <Radar className="size-2.5" />
+                        {t('radar.savedNewBadge', { count: cmd.lastNewCount })}
+                      </span>
+                    )}
                   </div>
                   <p className="truncate font-mono text-xs text-muted-foreground">
                     {cmd.query}
@@ -232,6 +241,7 @@ export function BookmarksView() {
   const [typeFilter, setTypeFilter] = useState<'all' | 'repo' | 'issue' | 'user'>('all');
   const [keyword, setKeyword] = useState('');
   const [editingItem, setEditingItem] = useState<BookmarkedItem | null>(null);
+  const [starsImportOpen, setStarsImportOpen] = useState(false);
 
   const folderNameMap = new Map(bookmarkFolders.map((f) => [f.id, f.name]));
 
@@ -263,11 +273,22 @@ export function BookmarksView() {
 
   return (
     <div className="space-y-5">
-      <div>
-        <h1 className="text-lg font-semibold tracking-tight text-foreground">
-          {t('bookmarksView.title')}
-        </h1>
-        <p className="mt-1 text-xs text-muted-foreground">{t('bookmarksView.desc')}</p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-lg font-semibold tracking-tight text-foreground">
+            {t('bookmarksView.title')}
+          </h1>
+          <p className="mt-1 text-xs text-muted-foreground">{t('bookmarksView.desc')}</p>
+        </div>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => setStarsImportOpen(true)}
+          className="h-8 gap-1.5 rounded-lg border-border/60 px-3 text-xs"
+        >
+          <Download className="size-3.5" />
+          {t('starsImport.triggerButton')}
+        </Button>
       </div>
 
       {/* Folder Bar */}
@@ -465,6 +486,11 @@ export function BookmarksView() {
           }}
         />
       )}
+
+      <StarsImportModal
+        open={starsImportOpen}
+        onOpenChange={setStarsImportOpen}
+      />
     </div>
   );
 }
