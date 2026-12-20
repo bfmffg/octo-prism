@@ -134,6 +134,18 @@ globalThis.fetch = async (input, init) => {
       log(`${method} ${url.pathname}`);
       return jsonResponse({ message: 'Not Found' }, 404);
     }
+    if (url.pathname === '/repos/acme/extra') {
+      log(`${method} ${url.pathname}`);
+      return jsonResponse({
+        ...demoRepo,
+        id: 5353,
+        full_name: 'acme/extra',
+        name: 'extra',
+        html_url: 'https://github.com/acme/extra',
+        description: 'An extra repository for batch tests',
+        stargazers_count: 7,
+      });
+    }
     if (url.pathname === '/repos/acme/demo/issues/7') {
       log(`${method} ${url.pathname}`);
       return jsonResponse(demoIssue);

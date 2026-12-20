@@ -12,6 +12,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 
 const withNetwork = process.argv.includes('--network');
 const serverEntry = resolve('dist/index.js');
@@ -83,21 +84,36 @@ const fixture = {
 
 const tempDir = await mkdtemp(join(tmpdir(), 'octoprism-mcp-smoke-'));
 const backupPath = join(tempDir, 'octoprism-backup.json');
+const elicitBackupPath = join(tempDir, 'elicit-backup.json');
 const gistFile = join(tempDir, 'gist-content.json');
 const logFile = join(tempDir, 'mock.log');
 const backupBakPath = `${backupPath}.bak`;
 
 await writeFile(backupPath, JSON.stringify(fixture, null, 2), 'utf-8');
+await writeFile(elicitBackupPath, JSON.stringify(fixture, null, 2), 'utf-8');
 await writeFile(gistFile, JSON.stringify(fixture, null, 2), 'utf-8');
 await writeFile(logFile, '', 'utf-8');
 
 function parseResult(result) {
   assert.ok(result.content?.[0]?.text, 'tool result should contain text content');
-  return JSON.parse(result.content[0].text);
+  const parsed = JSON.parse(result.content[0].text);
+  if (!result.isError && parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+    assert.ok(result.structuredContent, 'structuredContent should be returned alongside JSON text');
+    assert.deepEqual(result.structuredContent, parsed);
+  }
+  return parsed;
 }
 
-async function connect(env) {
-  const client = new Client({ name: 'octoprism-mcp-smoke', version: '0.0.0' });
+async function connect(env, options = {}) {
+  const client = new Client(
+    { name: 'octoprism-mcp-smoke', version: '0.0.0' },
+    options.capabilities ? { capabilities: options.capabilities } : undefined,
+  );
+  if (options.onElicit) {
+    client.setRequestHandler(ElicitRequestSchema, async (request) =>
+      options.onElicit(request),
+    );
+  }
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [serverEntry],
@@ -131,25 +147,57 @@ try {
     const toolNames = tools.map((tool) => tool.name).sort();
     assert.deepEqual(toolNames, [
       'add_bookmark',
+      'add_bookmarks',
       'delete_saved_search',
       'get_repo',
       'get_repo_readme',
       'list_bookmarks',
       'list_my_stars',
       'list_saved_searches',
+      'mark_saved_search_seen',
       'remove_bookmark',
       'run_saved_search',
       'save_search',
       'search_bookmarks',
       'search_github',
     ]);
-    console.log('[ok] tools/list:', toolNames.join(', '));
+    assert.ok(
+      tools.every((tool) => Boolean(tool.outputSchema)),
+      'every tool should declare an outputSchema',
+    );
+    console.log('[ok] tools/list:', toolNames.join(', '), '· all with outputSchema');
 
     const instructions = client.getInstructions();
     assert.ok(instructions, 'server instructions should be present');
     assert.match(instructions, /untrusted/i);
     assert.match(instructions, /OCTOPRISM_ALLOW_WRITE/);
-    console.log('[ok] server instructions expose security and write-gating guidance');
+    assert.match(instructions, /evaluate_repo/);
+    console.log('[ok] server instructions expose security, prompts and write-gating guidance');
+
+    const { prompts } = await client.listPrompts();
+    const promptNames = prompts.map((prompt) => prompt.name).sort();
+    assert.deepEqual(promptNames, [
+      'evaluate_repo',
+      'radar_digest',
+      'search_to_bookmarks',
+      'stars_triage',
+    ]);
+    const evalPrompt = await client.getPrompt({
+      name: 'evaluate_repo',
+      arguments: { repo: 'acme/demo', folder: 'Agent 工具' },
+    });
+    const evalText = evalPrompt.messages[0].content.text;
+    assert.match(evalText, /acme\/demo/);
+    assert.match(evalText, /get_repo_readme/);
+    assert.match(evalText, /untrusted/i);
+    const radarPrompt = await client.getPrompt({ name: 'radar_digest', arguments: {} });
+    assert.match(radarPrompt.messages[0].content.text, /mark_saved_search_seen/);
+    const completion = await client.complete({
+      ref: { type: 'ref/prompt', name: 'evaluate_repo' },
+      argument: { name: 'folder', value: 'Agent' },
+    });
+    assert.ok(completion.completion.values.includes('Agent 工具'));
+    console.log('[ok] prompts/list, prompts/get and folder argument completion');
 
     const { resources } = await client.listResources();
     const resourceUris = resources.map((resource) => resource.uri).sort();
@@ -225,13 +273,18 @@ try {
     assert.doesNotMatch(readmeText, /shields\.io|alert\(|hidden comment/);
     assert.match(readmeText, /\[README truncated to 500 characters\]/);
     assert.ok(readmeText.length < 1000, 'README should be truncated');
+    assert.equal(readme.structuredContent.untrusted, true);
+    assert.equal(readme.structuredContent.found, true);
+    assert.equal(readme.structuredContent.repo, 'acme/demo');
+    assert.equal(readme.structuredContent.truncated, true);
 
     const missingReadme = await client.callTool({
       name: 'get_repo_readme',
       arguments: { repo: 'acme/missing' },
     });
     assert.match(missingReadme.content[0].text, /未找到 acme\/missing 的 README/);
-    console.log('[ok] get_repo_readme: cleaned, truncated, escaped, untrusted-wrapped');
+    assert.equal(missingReadme.structuredContent.found, false);
+    console.log('[ok] get_repo_readme: cleaned, truncated, wrapped, structured output');
 
     // get_repo via mocked GitHub API
     const repoDetails = parseResult(
@@ -282,7 +335,21 @@ try {
     });
     assert.equal(deniedDelete.isError, true);
     assert.match(parseResult(deniedDelete).error, /OCTOPRISM_ALLOW_WRITE/);
-    console.log('[ok] write protection: all four write tools denied without OCTOPRISM_ALLOW_WRITE');
+
+    const deniedBatch = await client.callTool({
+      name: 'add_bookmarks',
+      arguments: { items: [{ repo: 'acme/demo' }] },
+    });
+    assert.equal(deniedBatch.isError, true);
+    assert.match(parseResult(deniedBatch).error, /OCTOPRISM_ALLOW_WRITE/);
+
+    const deniedMark = await client.callTool({
+      name: 'mark_saved_search_seen',
+      arguments: { id: 'cmd_with_baseline', item_ids: ['repo:1'] },
+    });
+    assert.equal(deniedMark.isError, true);
+    assert.match(parseResult(deniedMark).error, /OCTOPRISM_ALLOW_WRITE/);
+    console.log('[ok] write protection: all six write tools denied without OCTOPRISM_ALLOW_WRITE');
 
     // -----------------------------------------------------------------------
     // 2. Live GitHub checks (optional)
@@ -464,6 +531,41 @@ try {
     assert.match(parseResult(missingRepo).error, /未找到仓库 acme\/missing/);
     console.log('[ok] add_bookmark (local): repo/issue/user metadata, web-app ids, folder errors');
 
+    // Batch add_bookmarks: one atomic write for create + update
+    const batch = parseResult(
+      await localWriter.callTool({
+        name: 'add_bookmarks',
+        arguments: {
+          folder: 'Agent 工具',
+          items: [
+            { repo: 'acme/extra', note: 'batch new', tags: ['batch'] },
+            { repo: 'acme/demo', note: 'batch update' },
+          ],
+        },
+      }),
+    );
+    assert.equal(batch.created, 1);
+    assert.equal(batch.updated, 1);
+    assert.equal(batch.total, 2);
+    const batchExtra = batch.results.find((result) => result.action === 'created');
+    assert.equal(batchExtra.bookmark.id, 'repo:5353');
+    assert.equal(batchExtra.bookmark.folderName, 'Agent 工具');
+    assert.equal(batchExtra.bookmark.note, 'batch new');
+    assert.deepEqual(batchExtra.bookmark.tags, ['batch']);
+    const batchUpdate = batch.results.find((result) => result.action === 'updated');
+    assert.equal(batchUpdate.bookmark.id, 'repo:4242');
+    assert.equal(batchUpdate.bookmark.note, 'batch update');
+    assert.equal((await readJson(backupPath)).bookmarks.length, 6);
+
+    const batchMissingFolder = await localWriter.callTool({
+      name: 'add_bookmarks',
+      arguments: { items: [{ repo: 'acme/extra', folder: '不存在' }] },
+    });
+    assert.equal(batchMissingFolder.isError, true);
+    assert.match(parseResult(batchMissingFolder).error, /create_folder/);
+    assert.equal((await readJson(backupPath)).bookmarks.length, 6);
+    console.log('[ok] add_bookmarks: atomic batch create/update, folder error rolls back');
+
     // save_search: create, dedupe update, create_folder
     const saved = parseResult(
       await localWriter.callTool({
@@ -517,10 +619,45 @@ try {
     assert.equal((await readJson(backupPath)).savedCommands.length, 4);
     console.log('[ok] save_search (local): create, dedupe update, create_folder');
 
+    // mark_saved_search_seen: first snapshot then incremental diff
+    const markedFirst = parseResult(
+      await localWriter.callTool({
+        name: 'mark_saved_search_seen',
+        arguments: { id: saved.savedSearch.id, item_ids: ['repo:1', 'repo:2'] },
+      }),
+    );
+    assert.equal(markedFirst.action, 'updated');
+    assert.equal(markedFirst.newCount, 0);
+    assert.equal(markedFirst.seenCount, 2);
+    assert.equal(markedFirst.savedSearch.lastSeenCount, 2);
+
+    const markedSecond = parseResult(
+      await localWriter.callTool({
+        name: 'mark_saved_search_seen',
+        arguments: { id: saved.savedSearch.id, item_ids: ['repo:2', 'repo:3'] },
+      }),
+    );
+    assert.equal(markedSecond.newCount, 1);
+    assert.equal(markedSecond.seenCount, 3);
+    assert.equal(markedSecond.savedSearch.lastNewCount, 1);
+    const savedOnDisk = (await readJson(backupPath)).savedCommands.find(
+      (command) => command.id === saved.savedSearch.id,
+    );
+    assert.equal(savedOnDisk.lastSeenIds.length, 3);
+    assert.equal(savedOnDisk.lastNewCount, 1);
+
+    const markMissing = await localWriter.callTool({
+      name: 'mark_saved_search_seen',
+      arguments: { id: 'cmd_missing', item_ids: ['repo:1'] },
+    });
+    assert.equal(markMissing.isError, true);
+    assert.match(parseResult(markMissing).error, /未找到搜索方案/);
+    console.log('[ok] mark_saved_search_seen: snapshot merge, newCount diff, missing id error');
+
     const afterWrites = parseResult(
       await localWriter.callTool({ name: 'list_bookmarks', arguments: {} }),
     );
-    assert.equal(afterWrites.total, 5);
+    assert.equal(afterWrites.total, 6);
     const afterCommands = parseResult(
       await localWriter.callTool({ name: 'list_saved_searches', arguments: {} }),
     );
@@ -536,7 +673,7 @@ try {
     );
     assert.equal(removedRepo.action, 'removed');
     assert.equal(removedRepo.removed.id, 'repo:4242');
-    assert.equal(removedRepo.remainingCount, 4);
+    assert.equal(removedRepo.remainingCount, 5);
 
     const removedUser = parseResult(
       await localWriter.callTool({
@@ -545,7 +682,7 @@ try {
       }),
     );
     assert.equal(removedUser.removed.id, 'user:1024025');
-    assert.equal(removedUser.remainingCount, 3);
+    assert.equal(removedUser.remainingCount, 4);
 
     const removeMissing = await localWriter.callTool({
       name: 'remove_bookmark',
@@ -589,11 +726,113 @@ try {
     assert.match(parseResult(deleteMissing).error, /未找到匹配的搜索方案/);
     console.log('[ok] delete_saved_search: by id, by title, missing error');
 
-    assert.equal((await readJson(backupPath)).bookmarks.length, 3);
+    assert.equal((await readJson(backupPath)).bookmarks.length, 4);
     assert.equal((await readJson(backupPath)).savedCommands.length, 2);
     console.log('[ok] deletions persisted to local backup');
   } finally {
     await localWriter.close();
+  }
+
+  // -------------------------------------------------------------------------
+  // 3b. Elicitation: folder creation confirmation + destructive confirmations
+  // -------------------------------------------------------------------------
+  const elicitRequests = [];
+  const elicitAnswers = [];
+  const { client: elicitClient } = await connect(
+    {
+      GITHUB_TOKEN: '',
+      OCTOPRISM_BACKUP_PATH: elicitBackupPath,
+      OCTOPRISM_ALLOW_WRITE: 'true',
+    },
+    {
+      capabilities: { elicitation: {} },
+      onElicit: async (request) => {
+        elicitRequests.push(request);
+        return elicitAnswers.shift() ?? { action: 'decline' };
+      },
+    },
+  );
+  try {
+    // Missing folder + user accepts creation
+    elicitAnswers.push({ action: 'accept', content: { create_folder: true } });
+    const createdFolder = parseResult(
+      await elicitClient.callTool({
+        name: 'add_bookmark',
+        arguments: {
+          type: 'user',
+          url: 'https://github.com/torvalds',
+          folder: 'Elicit 文件夹',
+        },
+      }),
+    );
+    assert.equal(createdFolder.action, 'created');
+    assert.equal(createdFolder.folderCreated.name, 'Elicit 文件夹');
+    assert.equal(elicitRequests.length, 1);
+    assert.match(elicitRequests[0].params.message, /Elicit 文件夹/);
+    assert.equal(
+      elicitRequests[0].params.requestedSchema.properties.create_folder.type,
+      'boolean',
+    );
+
+    // Missing folder + user declines → normal actionable error, nothing created
+    elicitAnswers.push({ action: 'decline' });
+    const deniedFolder = await elicitClient.callTool({
+      name: 'add_bookmark',
+      arguments: {
+        type: 'user',
+        url: 'https://github.com/torvalds',
+        folder: 'Denied 文件夹',
+      },
+    });
+    assert.equal(deniedFolder.isError, true);
+    assert.match(parseResult(deniedFolder).error, /create_folder/);
+
+    // Destructive remove: decline keeps the bookmark
+    elicitAnswers.push({ action: 'decline' });
+    const declinedRemove = await elicitClient.callTool({
+      name: 'remove_bookmark',
+      arguments: { id: 'bm1' },
+    });
+    assert.equal(declinedRemove.isError, true);
+    assert.match(parseResult(declinedRemove).error, /用户取消/);
+    assert.equal(
+      parseResult(await elicitClient.callTool({ name: 'list_bookmarks', arguments: {} })).total,
+      3,
+    );
+
+    // Destructive remove: accept removes it
+    elicitAnswers.push({ action: 'accept', content: { confirm: true } });
+    const confirmedRemove = parseResult(
+      await elicitClient.callTool({
+        name: 'remove_bookmark',
+        arguments: { id: 'bm1' },
+      }),
+    );
+    assert.equal(confirmedRemove.action, 'removed');
+    assert.equal(confirmedRemove.remainingCount, 2);
+
+    // Destructive delete saved search: decline then accept
+    elicitAnswers.push({ action: 'decline' });
+    const declinedDelete = await elicitClient.callTool({
+      name: 'delete_saved_search',
+      arguments: { id: 'cmd_no_baseline' },
+    });
+    assert.equal(declinedDelete.isError, true);
+    assert.match(parseResult(declinedDelete).error, /用户取消/);
+
+    elicitAnswers.push({ action: 'accept', content: { confirm: true } });
+    const confirmedDelete = parseResult(
+      await elicitClient.callTool({
+        name: 'delete_saved_search',
+        arguments: { id: 'cmd_no_baseline' },
+      }),
+    );
+    assert.equal(confirmedDelete.action, 'deleted');
+    assert.equal(confirmedDelete.remainingCount, 1);
+    assert.equal(elicitRequests.length, 6);
+    console.log('[ok] elicitation: folder creation + destructive confirmations (accept/decline)');
+  } finally {
+    await elicitClient.close();
   }
 
   // -------------------------------------------------------------------------

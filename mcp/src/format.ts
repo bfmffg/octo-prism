@@ -86,19 +86,29 @@ export function itemKey(dimension: SearchDimension, item: GitHubSearchItem): str
 export interface ToolTextResult {
   [key: string]: unknown;
   content: Array<{ type: 'text'; text: string }>;
+  structuredContent?: Record<string, unknown>;
   isError?: boolean;
 }
 
 export function jsonResult(data: unknown, isError = false): ToolTextResult {
+  const isPlainObject =
+    Boolean(data) && typeof data === 'object' && !Array.isArray(data);
   return {
     content: [{ type: 'text', text: JSON.stringify(data) }],
+    // Spec best practice: return structuredContent alongside the serialized JSON text.
+    ...(!isError && isPlainObject ? { structuredContent: data as Record<string, unknown> } : {}),
     ...(isError ? { isError: true } : {}),
   };
 }
 
-export function textResult(text: string, isError = false): ToolTextResult {
+export function textResult(
+  text: string,
+  isError = false,
+  structuredContent?: Record<string, unknown>,
+): ToolTextResult {
   return {
     content: [{ type: 'text', text }],
+    ...(!isError && structuredContent ? { structuredContent } : {}),
     ...(isError ? { isError: true } : {}),
   };
 }

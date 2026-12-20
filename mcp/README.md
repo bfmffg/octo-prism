@@ -84,23 +84,51 @@ If neither is configured, GitHub search tools still work anonymously; bookmark/s
 | `list_bookmarks` | List personal bookmarks with notes, tags, folders, stars and language. Supports `folder`, `type`, `tag`, `limit`, `offset`. |
 | `search_bookmarks` | Keyword search across title, subtitle, note, URL, language and tags (whitespace-separated terms are ANDed), with optional `folder` / `type` / `tag` filters. |
 | `list_saved_searches` | List saved search queries with dimension, sort, folder and radar snapshot metadata (`lastSeenCount`, `lastCheckedAt`, `lastNewCount`). |
-| `run_saved_search` | Execute a saved search against GitHub and compare page-1 results with its `lastSeenIds` snapshot to report new items. Read-only: never writes `lastSeenIds` or `lastCheckedAt`. |
+| `run_saved_search` | Execute a saved search against GitHub and compare page-1 results with its `lastSeenIds` snapshot to report new items. Each item includes its stable `key` (e.g. `repo:123`) and `isNew` flag. Read-only: never writes `lastSeenIds` or `lastCheckedAt`. |
 
 ### Write tools (require `OCTOPRISM_ALLOW_WRITE=true`)
 
 | Tool | Description |
 | --- | --- |
-| `add_bookmark` | Add a repository, issue/PR or user to personal bookmarks, with optional `folder`, `note`, `tags`. GitHub metadata is fetched automatically (`repo` param, or GitHub repo / issue / user URLs) so bookmark ids match the web app (`repo:<id>`, `issue:<id>`, `user:<id>`); other URLs accept explicit `type`, `url`, `title`. Unknown folders error unless `create_folder: true`. If the same URL or id is already bookmarked, the existing entry is updated in place (keeps its id and `savedAt`). |
+| `add_bookmark` | Add a repository, issue/PR or user to personal bookmarks, with optional `folder`, `note`, `tags`. GitHub metadata is fetched automatically (`repo` param, or GitHub repo / issue / user URLs) so bookmark ids match the web app (`repo:<id>`, `issue:<id>`, `user:<id>`); other URLs accept explicit `type`, `url`, `title`. Unknown folders error unless `create_folder: true` (or the user confirms via elicitation). If the same URL or id is already bookmarked, the existing entry is updated in place (keeps its id and `savedAt`). |
+| `add_bookmarks` | Batch version of `add_bookmark` for 1–20 items with a single atomic write (one Gist PATCH). Top-level `folder` / `create_folder` act as defaults; items may override them. All items succeed or nothing is persisted. |
 | `save_search` | Save a search query (`title`, `query`, `dimension`, `sort`, `order`, optional `folder` / `create_folder`) into personal saved searches. If a search with the same dimension and query already exists, it is updated instead of duplicated. |
-| `remove_bookmark` | Remove a bookmark by `id` (e.g. `repo:123`) or `url` (case-insensitive, trailing slash ignored). |
-| `delete_saved_search` | Delete a saved search by `id` or exact `title` (case-insensitive). |
+| `remove_bookmark` | Remove a bookmark by `id` (e.g. `repo:123`) or `url` (case-insensitive, trailing slash ignored). Asks for confirmation via elicitation when the client supports it. |
+| `delete_saved_search` | Delete a saved search by `id` or exact `title` (case-insensitive). Asks for confirmation via elicitation when the client supports it. |
+| `mark_saved_search_seen` | Record the `key`s returned by `run_saved_search` into a saved search's `lastSeenIds` snapshot (merges keys, caps at 120, updates `lastCheckedAt` / `lastNewCount`) — mirrors the web app radar so an Agent can close the loop after reviewing new results. |
+
+### Structured output
+
+Every tool declares an `outputSchema` and returns `structuredContent` alongside the serialized JSON text block (per MCP best practice), so clients can validate results and Agents get a stable contract. `get_repo_readme` keeps its `<repo_readme untrusted="true">` text wrapper and also returns `{ repo, found, readme, truncated, maxChars, untrusted }` as structured data.
+
+### Interactive confirmations (elicitation)
+
+When the MCP client advertises form-mode elicitation, the server asks the user before risky actions:
+
+- creating a missing bookmark/command folder (instead of only failing with an error);
+- removing a bookmark or deleting a saved search.
+
+If the client does not support elicitation, the server falls back to its non-interactive behavior (explicit `create_folder: true` or an explanatory error; destructive tools proceed under the host's normal tool consent).
+
+## Prompts (workflow templates)
+
+Servers can expose prompts that MCP clients surface as slash commands or templates. OctoPrism ships four:
+
+| Prompt | Arguments | What it does |
+| --- | --- | --- |
+| `evaluate_repo` | `repo` (required), `folder` | `get_repo` + `get_repo_readme` → summarize value/risks → propose tags, note and folder → confirm then `add_bookmark`. |
+| `radar_digest` | `folder` | Lists saved searches, runs each with `run_saved_search`, summarizes new items (`isNew`), optionally calls `mark_saved_search_seen` after confirmation. |
+| `stars_triage` | `focus`, `folder` | Compares `list_my_stars` with bookmarks and proposes what to organize or bookmark. |
+| `search_to_bookmarks` | `query` (required), `dimension`, `folder` | Runs `search_github`, shortlists results, and saves chosen items via `add_bookmark` / `add_bookmarks`. |
+
+Folder arguments are `completable`: clients can request autocomplete suggestions from your existing bookmark/command folders.
 
 Write behavior:
 
 - **Gist target**: PATCHes the existing sync Gist only — it never creates a new Gist. The token is sent only in the `Authorization` header and never appears in the payload.
 - **Local backup target**: writes atomically (temp file + rename) and keeps a copy of the previous version at `<backup-file>.bak` before overwriting.
 - **Read-modify-write**: each write reloads the latest data first, then merges by URL / id / query. Avoid editing the same bookmark or saved search in the web app at the same moment; web auto-sync pushes the whole payload and can overwrite concurrent MCP writes (last write wins).
-- **Destructive tools**: `remove_bookmark` and `delete_saved_search` are marked `destructiveHint` and are gated by the same `OCTOPRISM_ALLOW_WRITE=true` flag; each returns the removed item so the action is auditable.
+- **Destructive tools**: `remove_bookmark` and `delete_saved_search` are marked `destructiveHint`, gated by `OCTOPRISM_ALLOW_WRITE=true`, optionally confirmed via elicitation, and each returns the removed item so the action is auditable.
 
 ### Resources
 
