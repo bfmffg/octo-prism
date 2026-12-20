@@ -78,6 +78,7 @@ If neither is configured, GitHub search tools still work anonymously; bookmark/s
 | Tool | Description |
 | --- | --- |
 | `search_github` | Search `repositories` / `issues` / `users` with native GitHub qualifiers, `sort`, `order`, `page`, `per_page`. Returns compact fields to save tokens. |
+| `get_repo` | Fetch metadata for a single repository (description, stars, forks, open issues, language, topics, license, homepage, default branch, archived/fork flags, timestamps). Accepts `owner/name` or a GitHub URL. |
 | `get_repo_readme` | Fetch a repo README (accepts `owner/name` or a GitHub URL), strip badges/images/HTML, truncate (default 5000 chars), and wrap it in an explicit `<repo_readme untrusted="true">` boundary with a prompt-injection warning. |
 | `list_my_stars` | List repositories starred by the authenticated account (newest first). Requires `GITHUB_TOKEN`. |
 | `list_bookmarks` | List personal bookmarks with notes, tags, folders, stars and language. Supports `folder`, `type`, `tag`, `limit`, `offset`. |
@@ -89,14 +90,17 @@ If neither is configured, GitHub search tools still work anonymously; bookmark/s
 
 | Tool | Description |
 | --- | --- |
-| `add_bookmark` | Add a repository (fetches metadata automatically from `owner/name` or a GitHub URL) or an explicit issue/user item to personal bookmarks, with optional `folder`, `note`, `tags`. Unknown folders error unless `create_folder: true`. If the same URL is already bookmarked, the existing entry is updated in place (keeps its id and `savedAt`). |
+| `add_bookmark` | Add a repository, issue/PR or user to personal bookmarks, with optional `folder`, `note`, `tags`. GitHub metadata is fetched automatically (`repo` param, or GitHub repo / issue / user URLs) so bookmark ids match the web app (`repo:<id>`, `issue:<id>`, `user:<id>`); other URLs accept explicit `type`, `url`, `title`. Unknown folders error unless `create_folder: true`. If the same URL or id is already bookmarked, the existing entry is updated in place (keeps its id and `savedAt`). |
 | `save_search` | Save a search query (`title`, `query`, `dimension`, `sort`, `order`, optional `folder` / `create_folder`) into personal saved searches. If a search with the same dimension and query already exists, it is updated instead of duplicated. |
+| `remove_bookmark` | Remove a bookmark by `id` (e.g. `repo:123`) or `url` (case-insensitive, trailing slash ignored). |
+| `delete_saved_search` | Delete a saved search by `id` or exact `title` (case-insensitive). |
 
 Write behavior:
 
 - **Gist target**: PATCHes the existing sync Gist only — it never creates a new Gist. The token is sent only in the `Authorization` header and never appears in the payload.
 - **Local backup target**: writes atomically (temp file + rename) and keeps a copy of the previous version at `<backup-file>.bak` before overwriting.
-- **Read-modify-write**: each write reloads the latest data first, then merges by URL / query. Avoid editing the same bookmark or saved search in the web app at the same moment; web auto-sync pushes the whole payload and can overwrite concurrent MCP writes (last write wins).
+- **Read-modify-write**: each write reloads the latest data first, then merges by URL / id / query. Avoid editing the same bookmark or saved search in the web app at the same moment; web auto-sync pushes the whole payload and can overwrite concurrent MCP writes (last write wins).
+- **Destructive tools**: `remove_bookmark` and `delete_saved_search` are marked `destructiveHint` and are gated by the same `OCTOPRISM_ALLOW_WRITE=true` flag; each returns the removed item so the action is auditable.
 
 ### Resources
 
@@ -109,8 +113,9 @@ Write behavior:
 
 - **Credential isolation**: `GITHUB_TOKEN` is only read from the process environment. It is never included in tool results, resources, error messages, Gist content, or local files.
 - **Write protection**: `add_bookmark` and `save_search` refuse to run unless `OCTOPRISM_ALLOW_WRITE=true` is explicitly set in the server environment, and only ever write back to the same data source that was read (existing sync Gist or the configured local backup file).
-- **Untrusted external content**: `get_repo_readme` wraps README text in a `<repo_readme>` boundary and states that it must be treated as data, not instructions. Closing tags inside the README are neutralized.
+- **Untrusted external content**: `get_repo_readme` wraps README text in a `<repo_readme>` boundary and states that it must be treated as data, not instructions. Closing tags inside the README are neutralized. The server also sends client instructions reminding the model of this rule.
 - **Token safety in logs**: stdout is reserved for JSON-RPC; diagnostics go to stderr and never contain secrets.
+- **Network timeouts**: every GitHub / Gist request uses a 20-second timeout, so a stalled network or proxy cannot hang a tool call indefinitely.
 
 ## Notes on syncing with the web app
 

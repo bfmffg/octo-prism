@@ -21,6 +21,15 @@
     "bookmarks"
   ],
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bfmffg/octo-prism.git",
+    "directory": "mcp"
+  },
+  "homepage": "https://github.com/bfmffg/octo-prism/tree/main/mcp#readme",
+  "bugs": {
+    "url": "https://github.com/bfmffg/octo-prism/issues"
+  },
   "scripts": {
     "build": "node scripts/build.mjs",
     "dev": "node scripts/build.mjs --watch",

@@ -131,16 +131,25 @@ try {
     const toolNames = tools.map((tool) => tool.name).sort();
     assert.deepEqual(toolNames, [
       'add_bookmark',
+      'delete_saved_search',
+      'get_repo',
       'get_repo_readme',
       'list_bookmarks',
       'list_my_stars',
       'list_saved_searches',
+      'remove_bookmark',
       'run_saved_search',
       'save_search',
       'search_bookmarks',
       'search_github',
     ]);
     console.log('[ok] tools/list:', toolNames.join(', '));
+
+    const instructions = client.getInstructions();
+    assert.ok(instructions, 'server instructions should be present');
+    assert.match(instructions, /untrusted/i);
+    assert.match(instructions, /OCTOPRISM_ALLOW_WRITE/);
+    console.log('[ok] server instructions expose security and write-gating guidance');
 
     const { resources } = await client.listResources();
     const resourceUris = resources.map((resource) => resource.uri).sort();
@@ -224,6 +233,27 @@ try {
     assert.match(missingReadme.content[0].text, /未找到 acme\/missing 的 README/);
     console.log('[ok] get_repo_readme: cleaned, truncated, escaped, untrusted-wrapped');
 
+    // get_repo via mocked GitHub API
+    const repoDetails = parseResult(
+      await client.callTool({
+        name: 'get_repo',
+        arguments: { repo: 'https://github.com/acme/demo' },
+      }),
+    );
+    assert.equal(repoDetails.fullName, 'acme/demo');
+    assert.equal(repoDetails.stars, 123);
+    assert.equal(repoDetails.license, 'MIT');
+    assert.equal(repoDetails.homepage, 'https://demo.example');
+    assert.equal(repoDetails.defaultBranch, 'main');
+    assert.deepEqual(repoDetails.topics, ['demo', 'mcp']);
+    const missingRepoDetails = await client.callTool({
+      name: 'get_repo',
+      arguments: { repo: 'acme/missing' },
+    });
+    assert.equal(missingRepoDetails.isError, true);
+    assert.match(parseResult(missingRepoDetails).error, /未找到仓库 acme\/missing/);
+    console.log('[ok] get_repo: metadata and 404 handling');
+
     // Write protection: default is read-only
     const deniedAdd = await client.callTool({
       name: 'add_bookmark',
@@ -238,7 +268,21 @@ try {
     });
     assert.equal(deniedSave.isError, true);
     assert.match(parseResult(deniedSave).error, /OCTOPRISM_ALLOW_WRITE/);
-    console.log('[ok] write protection: add_bookmark / save_search denied without OCTOPRISM_ALLOW_WRITE');
+
+    const deniedRemove = await client.callTool({
+      name: 'remove_bookmark',
+      arguments: { id: 'bm1' },
+    });
+    assert.equal(deniedRemove.isError, true);
+    assert.match(parseResult(deniedRemove).error, /OCTOPRISM_ALLOW_WRITE/);
+
+    const deniedDelete = await client.callTool({
+      name: 'delete_saved_search',
+      arguments: { id: 'cmd_with_baseline' },
+    });
+    assert.equal(deniedDelete.isError, true);
+    assert.match(parseResult(deniedDelete).error, /OCTOPRISM_ALLOW_WRITE/);
+    console.log('[ok] write protection: all four write tools denied without OCTOPRISM_ALLOW_WRITE');
 
     // -----------------------------------------------------------------------
     // 2. Live GitHub checks (optional)
@@ -347,32 +391,65 @@ try {
     assert.equal((await readJson(backupPath)).bookmarks.length, 3);
     console.log('[ok] add_bookmark (local): duplicate URL updates in place');
 
-    // Explicit non-repo bookmark + create_folder
+    // Explicit issue bookmark: metadata + web-app-compatible id resolved from the URL
     const issue = parseResult(
       await localWriter.callTool({
         name: 'add_bookmark',
         arguments: {
           type: 'issue',
           url: 'https://github.com/acme/demo/issues/7',
-          title: 'Demo issue',
-          subtitle: 'acme/demo #7',
           folder: 'Issue 追踪',
           create_folder: true,
         },
       }),
     );
     assert.equal(issue.action, 'created');
+    assert.equal(issue.metadataFetched, true);
     assert.equal(issue.folderCreated.name, 'Issue 追踪');
     assert.match(issue.folderCreated.id, /^bf_/);
     assert.equal(issue.bookmark.folderName, 'Issue 追踪');
-    assert.match(issue.bookmark.id, /^issue:/);
+    assert.equal(issue.bookmark.id, 'issue:777');
+    assert.equal(issue.bookmark.title, 'Demo issue');
+    assert.equal(issue.bookmark.subtitle, 'acme/demo #7');
+    assert.equal(issue.bookmark.avatarUrl, 'https://avatars.example/alice');
+
+    // Explicit user bookmark: metadata + id resolved from the URL, no title needed
+    const user = parseResult(
+      await localWriter.callTool({
+        name: 'add_bookmark',
+        arguments: {
+          type: 'user',
+          url: 'https://github.com/torvalds',
+          folder: 'Agent 工具',
+        },
+      }),
+    );
+    assert.equal(user.action, 'created');
+    assert.equal(user.metadataFetched, true);
+    assert.equal(user.bookmark.id, 'user:1024025');
+    assert.equal(user.bookmark.title, '@torvalds');
+    assert.equal(user.bookmark.subtitle, 'User');
+    assert.equal(user.bookmark.avatarUrl, 'https://avatars.example/torvalds');
+    assert.equal(user.bookmark.folderName, 'Agent 工具');
+
+    // Repo URL without repo param also resolves metadata and dedupes by id
+    const viaUrl = parseResult(
+      await localWriter.callTool({
+        name: 'add_bookmark',
+        arguments: { url: 'https://github.com/acme/demo', note: 'updated via url' },
+      }),
+    );
+    assert.equal(viaUrl.action, 'updated');
+    assert.equal(viaUrl.metadataFetched, true);
+    assert.equal(viaUrl.bookmark.id, 'repo:4242');
+    assert.equal(viaUrl.bookmark.note, 'updated via url');
 
     const unknownFolder = await localWriter.callTool({
       name: 'add_bookmark',
       arguments: {
         type: 'user',
-        url: 'https://github.com/torvalds',
-        title: '@torvalds',
+        url: 'https://github.com/octocat',
+        title: '@octocat',
         folder: '不存在',
       },
     });
@@ -385,7 +462,7 @@ try {
     });
     assert.equal(missingRepo.isError, true);
     assert.match(parseResult(missingRepo).error, /未找到仓库 acme\/missing/);
-    console.log('[ok] add_bookmark (local): create_folder, unknown folder, missing repo');
+    console.log('[ok] add_bookmark (local): repo/issue/user metadata, web-app ids, folder errors');
 
     // save_search: create, dedupe update, create_folder
     const saved = parseResult(
@@ -443,12 +520,78 @@ try {
     const afterWrites = parseResult(
       await localWriter.callTool({ name: 'list_bookmarks', arguments: {} }),
     );
-    assert.equal(afterWrites.total, 4);
+    assert.equal(afterWrites.total, 5);
     const afterCommands = parseResult(
       await localWriter.callTool({ name: 'list_saved_searches', arguments: {} }),
     );
     assert.equal(afterCommands.total, 4);
     console.log('[ok] write-back visible to read tools immediately');
+
+    // remove_bookmark by id and by URL (trailing slash ignored)
+    const removedRepo = parseResult(
+      await localWriter.callTool({
+        name: 'remove_bookmark',
+        arguments: { id: 'repo:4242' },
+      }),
+    );
+    assert.equal(removedRepo.action, 'removed');
+    assert.equal(removedRepo.removed.id, 'repo:4242');
+    assert.equal(removedRepo.remainingCount, 4);
+
+    const removedUser = parseResult(
+      await localWriter.callTool({
+        name: 'remove_bookmark',
+        arguments: { url: 'https://github.com/torvalds/' },
+      }),
+    );
+    assert.equal(removedUser.removed.id, 'user:1024025');
+    assert.equal(removedUser.remainingCount, 3);
+
+    const removeMissing = await localWriter.callTool({
+      name: 'remove_bookmark',
+      arguments: { id: 'repo:404' },
+    });
+    assert.equal(removeMissing.isError, true);
+    assert.match(parseResult(removeMissing).error, /未找到匹配的书签/);
+
+    const removeNoArg = await localWriter.callTool({
+      name: 'remove_bookmark',
+      arguments: {},
+    });
+    assert.equal(removeNoArg.isError, true);
+    console.log('[ok] remove_bookmark: by id, by URL, missing and empty-arg errors');
+
+    // delete_saved_search by id and by exact title (case-insensitive)
+    const deletedById = parseResult(
+      await localWriter.callTool({
+        name: 'delete_saved_search',
+        arguments: { id: savedDup.savedSearch.id },
+      }),
+    );
+    assert.equal(deletedById.action, 'deleted');
+    assert.equal(deletedById.deleted.id, saved.savedSearch.id);
+    assert.equal(deletedById.remainingCount, 3);
+
+    const deletedByTitle = parseResult(
+      await localWriter.callTool({
+        name: 'delete_saved_search',
+        arguments: { title: 'rust 新项目' },
+      }),
+    );
+    assert.equal(deletedByTitle.deleted.id, savedNewFolder.savedSearch.id);
+    assert.equal(deletedByTitle.remainingCount, 2);
+
+    const deleteMissing = await localWriter.callTool({
+      name: 'delete_saved_search',
+      arguments: { id: 'cmd_missing' },
+    });
+    assert.equal(deleteMissing.isError, true);
+    assert.match(parseResult(deleteMissing).error, /未找到匹配的搜索方案/);
+    console.log('[ok] delete_saved_search: by id, by title, missing error');
+
+    assert.equal((await readJson(backupPath)).bookmarks.length, 3);
+    assert.equal((await readJson(backupPath)).savedCommands.length, 2);
+    console.log('[ok] deletions persisted to local backup');
   } finally {
     await localWriter.close();
   }
@@ -504,16 +647,29 @@ try {
     assert.equal(gistAfterSave.savedCommands.length, 3);
     assert.equal(gistAfterSave.savedCommands[0].title, 'Gist 方案');
 
+    const gistRemove = parseResult(
+      await gistWriter.callTool({
+        name: 'remove_bookmark',
+        arguments: { id: 'repo:4242' },
+      }),
+    );
+    assert.equal(gistRemove.action, 'removed');
+    assert.equal(gistRemove.source.kind, 'gist');
+    const gistAfterRemove = await readJson(gistFile);
+    assert.equal(gistAfterRemove.bookmarks.length, 2);
+    assert.equal(gistAfterRemove.savedCommands.length, 3);
+
     const gistRaw = await readFile(gistFile, 'utf-8');
     assert.ok(!gistRaw.includes(TEST_TOKEN), 'token must never be written to the Gist');
     assert.ok(!JSON.stringify(gistAdd).includes(TEST_TOKEN));
     assert.ok(!JSON.stringify(gistSave).includes(TEST_TOKEN));
+    assert.ok(!JSON.stringify(gistRemove).includes(TEST_TOKEN));
 
     const logLines = (await readLog()).split('\n').filter(Boolean);
     const patches = logLines.filter((line) => line === 'PATCH /gists/gist123');
-    assert.equal(patches.length, 2, 'expected two PATCH calls');
+    assert.equal(patches.length, 3, 'expected three PATCH calls');
     assert.ok(!logLines.includes('POST /gists'), 'must PATCH the existing gist, never create a new one');
-    console.log('[ok] add_bookmark / save_search (gist): PATCH existing gist, token never leaked');
+    console.log('[ok] add/save/remove (gist): PATCH existing gist, token never leaked');
   } finally {
     await gistWriter.close();
   }

@@ -34,10 +34,27 @@ export interface GitHubRepoItem {
   topics?: string[];
   license: { key: string; name: string; spdx_id: string | null } | null;
   archived: boolean;
+  homepage?: string | null;
+  default_branch?: string;
+  fork?: boolean;
   created_at: string;
   pushed_at: string;
   updated_at: string;
   owner: GitHubOwner;
+}
+
+export interface GitHubUserDetails {
+  id: number;
+  login: string;
+  name?: string | null;
+  avatar_url: string;
+  html_url: string;
+  type?: string;
+  bio?: string | null;
+  company?: string | null;
+  location?: string | null;
+  followers?: number;
+  public_repos?: number;
 }
 
 export interface GitHubLabel {
@@ -433,7 +450,7 @@ async function readErrorMessage(response: Response): Promise<string> {
 /**
  * Searches the authenticated user's gists for a private OctoPrism sync gist.
  */
-export async function findSyncGist(token: string): Promise<SyncGistMeta | null> {
+export async function findSyncGist(token: string, signal?: AbortSignal): Promise<SyncGistMeta | null> {
   const cleaned = token.trim();
   if (!cleaned) {
     throw new GistSyncError('GIST_AUTH_FAILED', 401, 'Missing GitHub token');
@@ -442,6 +459,7 @@ export async function findSyncGist(token: string): Promise<SyncGistMeta | null> 
   const response = await fetch('https://api.github.com/gists?per_page=100', {
     method: 'GET',
     headers: buildGistHeaders(cleaned),
+    signal,
   });
 
   if (!response.ok) {
@@ -484,6 +502,7 @@ export async function findSyncGist(token: string): Promise<SyncGistMeta | null> 
 export async function getSyncGist(
   token: string,
   gistId: string,
+  signal?: AbortSignal,
 ): Promise<SyncGistWithContent> {
   const cleaned = token.trim();
   if (!cleaned) {
@@ -493,6 +512,7 @@ export async function getSyncGist(
   const response = await fetch(`https://api.github.com/gists/${encodeURIComponent(gistId)}`, {
     method: 'GET',
     headers: buildGistHeaders(cleaned),
+    signal,
   });
 
   if (!response.ok) {
@@ -526,7 +546,7 @@ export async function getSyncGist(
 
   let content = file.content ?? '';
   if (file.truncated && file.raw_url) {
-    const rawResp = await fetch(file.raw_url);
+    const rawResp = await fetch(file.raw_url, { signal });
     if (!rawResp.ok) {
       throw new GistSyncError('GIST_API_ERROR', rawResp.status, 'Failed to fetch truncated gist');
     }
@@ -544,10 +564,12 @@ export async function getSyncGist(
 async function createPrivateSyncGist(
   token: string,
   serializedContent: string,
+  signal?: AbortSignal,
 ): Promise<SyncGistMeta> {
   const response = await fetch('https://api.github.com/gists', {
     method: 'POST',
     headers: buildGistHeaders(token, true),
+    signal,
     body: JSON.stringify({
       description: SYNC_GIST_DESCRIPTION,
       public: false,
@@ -593,6 +615,7 @@ export async function upsertSyncGist(
   token: string,
   serializedContent: string,
   gistId?: string | null,
+  signal?: AbortSignal,
 ): Promise<SyncGistMeta> {
   const cleaned = token.trim();
   if (!cleaned) {
@@ -600,12 +623,13 @@ export async function upsertSyncGist(
   }
 
   if (!gistId) {
-    return createPrivateSyncGist(cleaned, serializedContent);
+    return createPrivateSyncGist(cleaned, serializedContent, signal);
   }
 
   const response = await fetch(`https://api.github.com/gists/${encodeURIComponent(gistId)}`, {
     method: 'PATCH',
     headers: buildGistHeaders(cleaned, true),
+    signal,
     body: JSON.stringify({
       description: SYNC_GIST_DESCRIPTION,
       files: {
@@ -618,7 +642,7 @@ export async function upsertSyncGist(
 
   if (response.status === 404) {
     // Gist was deleted manually on GitHub (or token lacks permission, caught inside createPrivateSyncGist)
-    return createPrivateSyncGist(cleaned, serializedContent);
+    return createPrivateSyncGist(cleaned, serializedContent, signal);
   }
 
   if (!response.ok) {
@@ -645,42 +669,29 @@ export async function upsertSyncGist(
   };
 }
 
-/**
- * Fetches full metadata for a single repository (used by the local MCP server when
- * creating a bookmark from an "owner/name" reference).
- */
-export async function fetchRepoDetails(
-  fullName: string,
-  token?: string,
-  signal?: AbortSignal,
-): Promise<GitHubRepoItem> {
-  const parts = fullName.split('/').map((p) => p.trim()).filter(Boolean);
-  if (parts.length !== 2) {
-    throw new GitHubApiError('Invalid repository name.', { status: 400 });
-  }
-
+async function fetchGitHubJson<T>(
+  url: string,
+  options: { token?: string; signal?: AbortSignal; errorLabel: string },
+): Promise<T> {
   const headers: Record<string, string> = {
     Accept: 'application/vnd.github+json',
     'X-GitHub-Api-Version': '2022-11-28',
   };
 
-  if (token?.trim()) {
-    headers.Authorization = `Bearer ${token.trim()}`;
+  if (options.token?.trim()) {
+    headers.Authorization = `Bearer ${options.token.trim()}`;
   }
 
-  const response = await fetch(
-    `https://api.github.com/repos/${encodeURIComponent(parts[0])}/${encodeURIComponent(parts[1])}`,
-    {
-      method: 'GET',
-      headers,
-      signal,
-    },
-  );
+  const response = await fetch(url, {
+    method: 'GET',
+    headers,
+    signal: options.signal,
+  });
 
   const rateLimit = parseRateLimitHeaders(response.headers);
 
   if (!response.ok) {
-    let message = `Failed to fetch repository (${response.status})`;
+    let message = `${options.errorLabel} (${response.status})`;
     try {
       const body = (await response.json()) as { message?: string };
       if (body?.message) message = body.message;
@@ -699,7 +710,66 @@ export async function fetchRepoDetails(
     });
   }
 
-  return (await response.json()) as GitHubRepoItem;
+  return (await response.json()) as T;
+}
+
+/**
+ * Fetches full metadata for a single repository (used by the local MCP server when
+ * creating a bookmark from an "owner/name" reference).
+ */
+export async function fetchRepoDetails(
+  fullName: string,
+  token?: string,
+  signal?: AbortSignal,
+): Promise<GitHubRepoItem> {
+  const parts = fullName.split('/').map((p) => p.trim()).filter(Boolean);
+  if (parts.length !== 2) {
+    throw new GitHubApiError('Invalid repository name.', { status: 400 });
+  }
+
+  return fetchGitHubJson<GitHubRepoItem>(
+    `https://api.github.com/repos/${encodeURIComponent(parts[0])}/${encodeURIComponent(parts[1])}`,
+    { token, signal, errorLabel: 'Failed to fetch repository' },
+  );
+}
+
+/**
+ * Fetches a single issue or pull request by repository full name and number.
+ */
+export async function fetchIssueDetails(
+  fullName: string,
+  issueNumber: number,
+  token?: string,
+  signal?: AbortSignal,
+): Promise<GitHubIssueItem> {
+  const parts = fullName.split('/').map((p) => p.trim()).filter(Boolean);
+  if (parts.length !== 2 || !Number.isInteger(issueNumber) || issueNumber <= 0) {
+    throw new GitHubApiError('Invalid issue reference.', { status: 400 });
+  }
+
+  return fetchGitHubJson<GitHubIssueItem>(
+    `https://api.github.com/repos/${encodeURIComponent(parts[0])}/${encodeURIComponent(parts[1])}/issues/${issueNumber}`,
+    { token, signal, errorLabel: 'Failed to fetch issue' },
+  );
+}
+
+/**
+ * Fetches a GitHub user profile by login.
+ */
+export async function fetchUserDetails(
+  login: string,
+  token?: string,
+  signal?: AbortSignal,
+): Promise<GitHubUserDetails> {
+  const cleaned = login.trim();
+  if (!/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(cleaned)) {
+    throw new GitHubApiError('Invalid GitHub login.', { status: 400 });
+  }
+
+  return fetchGitHubJson<GitHubUserDetails>(
+    `https://api.github.com/users/${encodeURIComponent(cleaned)}`,
+    { token, signal, errorLabel: 'Failed to fetch user' },
+  );
 }
 
 /**

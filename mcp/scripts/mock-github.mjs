@@ -45,8 +45,11 @@ const demoRepo = {
   forks_count: 4,
   open_issues_count: 0,
   language: 'TypeScript',
-  topics: ['demo'],
-  license: null,
+  topics: ['demo', 'mcp'],
+  license: { key: 'mit', name: 'MIT License', spdx_id: 'MIT' },
+  homepage: 'https://demo.example',
+  default_branch: 'main',
+  fork: false,
   archived: false,
   created_at: '2024-01-01T00:00:00Z',
   pushed_at: '2026-01-01T00:00:00Z',
@@ -57,6 +60,35 @@ const demoRepo = {
     html_url: 'https://github.com/acme',
     type: 'Organization',
   },
+};
+
+const demoIssue = {
+  id: 777,
+  number: 7,
+  title: 'Demo issue',
+  html_url: 'https://github.com/acme/demo/issues/7',
+  repository_url: 'https://api.github.com/repos/acme/demo',
+  state: 'open',
+  comments: 2,
+  created_at: '2026-01-01T00:00:00Z',
+  updated_at: '2026-01-02T00:00:00Z',
+  user: {
+    login: 'alice',
+    avatar_url: 'https://avatars.example/alice',
+    html_url: 'https://github.com/alice',
+    type: 'User',
+  },
+  assignee: null,
+  labels: [{ name: 'bug' }],
+};
+
+const demoUser = {
+  id: 1024025,
+  login: 'torvalds',
+  name: 'Linus Torvalds',
+  avatar_url: 'https://avatars.example/torvalds',
+  html_url: 'https://github.com/torvalds',
+  type: 'User',
 };
 
 const demoReadme = [
@@ -99,6 +131,18 @@ globalThis.fetch = async (input, init) => {
       return jsonResponse(demoRepo);
     }
     if (url.pathname === '/repos/acme/missing') {
+      log(`${method} ${url.pathname}`);
+      return jsonResponse({ message: 'Not Found' }, 404);
+    }
+    if (url.pathname === '/repos/acme/demo/issues/7') {
+      log(`${method} ${url.pathname}`);
+      return jsonResponse(demoIssue);
+    }
+    if (url.pathname === '/users/torvalds') {
+      log(`${method} ${url.pathname}`);
+      return jsonResponse(demoUser);
+    }
+    if (url.pathname.startsWith('/users/')) {
       log(`${method} ${url.pathname}`);
       return jsonResponse({ message: 'Not Found' }, 404);
     }

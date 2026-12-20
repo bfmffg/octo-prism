@@ -7,6 +7,7 @@ import {
   upsertSyncGist,
 } from '../../src/lib/github-api.ts';
 import type { ServerConfig } from './config.ts';
+import { githubSignal, isTimeoutError } from './http.ts';
 import type {
   BackupPayload,
   BookmarkedItem,
@@ -144,12 +145,12 @@ function describeGistError(err: GistSyncError, config: ServerConfig): string {
 async function loadFromGist(config: ServerConfig): Promise<LoadedBackup | null> {
   let gistId = config.gistId;
   if (!gistId) {
-    const found = await findSyncGist(config.token);
+    const found = await findSyncGist(config.token, githubSignal());
     if (!found) return null;
     gistId = found.id;
   }
 
-  const gist = await getSyncGist(config.token, gistId);
+  const gist = await getSyncGist(config.token, gistId, githubSignal());
   let parsed: unknown;
   try {
     parsed = JSON.parse(gist.content);
@@ -221,6 +222,8 @@ export async function loadBackup(config: ServerConfig): Promise<LoadedBackup> {
       if (err instanceof DataSourceError) throw err;
       if (err instanceof GistSyncError) {
         gistError = describeGistError(err, config);
+      } else if (isTimeoutError(err)) {
+        gistError = '请求 GitHub 超时';
       } else {
         gistError = err instanceof Error ? err.message : String(err);
       }
@@ -276,7 +279,7 @@ export async function persistBackup(
       throw new DataSourceError('缺少 GITHUB_TOKEN 或 Gist id，无法写回云端同步数据。');
     }
     try {
-      const meta = await upsertSyncGist(config.token, serialized, gistId);
+      const meta = await upsertSyncGist(config.token, serialized, gistId, githubSignal());
       return {
         kind: 'gist',
         location: `gist:${meta.id}`,
